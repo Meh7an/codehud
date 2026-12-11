@@ -1,0 +1,98 @@
+{
+  "$description": "Tactical HUD design. Overrides tokens.json for this design only; everything not listed here comes from the shared tokens.",
+  "$extensions": {
+    "codehud.design": {
+      "id": "a-tactical-hud",
+      "name": "Tactical HUD",
+      "default": false,
+      "layout": "Game-style rows in a corner panel, not radial; follows the same flow, Other item and glyphs.",
+      "depthRecipe": "glass",
+      "depthNote": "Glass at 0.85 with a 16px blur; falls back to the 0.97 tone recipe.",
+      "plateTokens": "hud.glass",
+      "shadowTokens": null,
+      "cornerShape": "chamfered",
+      "iconSet": "Phosphor",
+      "iconWeight": "bold",
+      "signatureMove": "Rows slide in from the right with a slight skew.",
+      "canvasArtboard": "Main.dc.html",
+      "decisions": [
+        "D012",
+        "D016",
+        "D019",
+        "D020",
+        "D022"
+      ]
+    }
+  },
+  "font": {
+    "family": {
+      "text": {
+        "$type": "fontFamily",
+        "$value": [
+          "Barlow Semi Condensed",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "display": {
+        "$type": "fontFamily",
+        "$value": [
+          "Chakra Petch",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "code": {
+        "$type": "fontFamily",
+        "$value": [
+          "JetBrains Mono",
+          "Noto Sans Mono",
+          "Noto Sans",
+          "ui-monospace",
+          "monospace"
+        ]
+      }
+    },
+    "xheight": {
+      "text": {
+        "$type": "number",
+        "$value": 0.506
+      },
+      "code": {
+        "$type": "number",
+        "$value": 0.55
+      },
+      "display": {
+        "$type": "number",
+        "$value": 0.498
+      }
+    }
+  },
+  "radius": {
+    "container": {
+      "$type": "dimension",
+      "$value": {
+        "value": 14,
+        "unit": "px"
+      },
+      "$description": "Chamfer cut size, not a round corner."
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    }
+  }
+}

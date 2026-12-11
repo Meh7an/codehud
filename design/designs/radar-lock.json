@@ -1,0 +1,93 @@
+{
+  "$description": "Radar lock design. Overrides tokens.json for this design only; everything not listed here comes from the shared tokens.",
+  "$extensions": {
+    "codehud.design": {
+      "id": "e6-radar-lock",
+      "name": "Radar lock",
+      "default": false,
+      "layout": "A radar scope; chats are blips and a reticle locks onto the aimed one.",
+      "depthRecipe": "tone-and-rings",
+      "depthNote": "Solid tone at 0.97 with a 1px inner ring; no blur, no shadow.",
+      "plateTokens": "hud.tone",
+      "shadowTokens": null,
+      "cornerShape": "square",
+      "iconSet": "Phosphor",
+      "iconWeight": "thin",
+      "signatureMove": "A steady sweep; the reticle snaps onto the nearest blip.",
+      "canvasArtboard": "RadarLock.dc.html",
+      "decisions": [
+        "D012",
+        "D016",
+        "D019",
+        "D020",
+        "D022"
+      ]
+    }
+  },
+  "font": {
+    "family": {
+      "text": {
+        "$type": "fontFamily",
+        "$value": [
+          "IBM Plex Mono",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "display": {
+        "$type": "fontFamily",
+        "$value": [
+          "IBM Plex Mono",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "code": {
+        "$type": "fontFamily",
+        "$value": [
+          "IBM Plex Mono",
+          "Noto Sans Mono",
+          "Noto Sans",
+          "ui-monospace",
+          "monospace"
+        ]
+      }
+    },
+    "xheight": {
+      "text": {
+        "$type": "number",
+        "$value": 0.516
+      },
+      "code": {
+        "$type": "number",
+        "$value": 0.516
+      }
+    }
+  },
+  "radius": {
+    "container": {
+      "$type": "dimension",
+      "$value": {
+        "value": 2,
+        "unit": "px"
+      }
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": {
+        "value": 2,
+        "unit": "px"
+      }
+    }
+  }
+}

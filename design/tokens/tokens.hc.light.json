@@ -1,0 +1,80 @@
+{
+  "$description": "High contrast over the light values: Setup and Settings windows in light mode when the system asks for more contrast.",
+  "focus": {
+    "ring": {
+      "color": {
+        "$type": "color",
+        "$value": "{color.border.focus}"
+      },
+      "halo": {
+        "$type": "color",
+        "$value": "{color.border.halo}"
+      }
+    }
+  },
+  "icon": {
+    "color": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.fg.muted}"
+      },
+      "strong": {
+        "$type": "color",
+        "$value": "{color.fg.default}"
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "{color.status.danger.fg}"
+      },
+      "disabled": {
+        "$type": "color",
+        "$value": "{color.fg.disabled}"
+      }
+    }
+  },
+  "color": {
+    "fg": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.1000}"
+      },
+      "muted": {
+        "$type": "color",
+        "$value": "{color.neutral.800}"
+      },
+      "subtle": {
+        "$type": "color",
+        "$value": "{color.neutral.750}"
+      },
+      "disabled": {
+        "$type": "color",
+        "$value": "{color.neutral.650}"
+      }
+    },
+    "border": {
+      "subtle": {
+        "$type": "color",
+        "$value": "{color.neutral.650}"
+      },
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.900}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{color.neutral.1000}"
+      }
+    }
+  },
+  "border": {
+    "width": {
+      "rim": {
+        "$type": "dimension",
+        "$value": {
+          "value": 3,
+          "unit": "px"
+        }
+      }
+    }
+  }
+}

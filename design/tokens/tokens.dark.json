@@ -1,0 +1,137 @@
+{
+  "$description": "Dark overrides: Setup and Settings windows in dark mode, and the HUD always. focus.ring and icon.color repeat their aliases here so CSS resolves them inside each theme block; a generator that resolves every token per theme gets the same values.",
+  "focus": {
+    "ring": {
+      "color": {
+        "$type": "color",
+        "$value": "{color.border.focus}"
+      },
+      "halo": {
+        "$type": "color",
+        "$value": "{color.border.halo}"
+      }
+    }
+  },
+  "icon": {
+    "color": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.fg.muted}"
+      },
+      "strong": {
+        "$type": "color",
+        "$value": "{color.fg.default}"
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "{color.status.danger.fg}"
+      },
+      "disabled": {
+        "$type": "color",
+        "$value": "{color.fg.disabled}"
+      }
+    }
+  },
+  "color": {
+    "bg": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.925}"
+      }
+    },
+    "surface": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.875}"
+      },
+      "raised": {
+        "$type": "color",
+        "$value": "{color.neutral.875}"
+      },
+      "sunken": {
+        "$type": "color",
+        "$value": "{color.neutral.950}"
+      },
+      "control": {
+        "$type": "color",
+        "$value": "{color.neutral.850}"
+      },
+      "control-hover": {
+        "$type": "color",
+        "$value": "{color.neutral.800}"
+      }
+    },
+    "fg": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.100}"
+      },
+      "muted": {
+        "$type": "color",
+        "$value": "{color.neutral.300}"
+      },
+      "subtle": {
+        "$type": "color",
+        "$value": "{color.neutral.450}"
+      },
+      "disabled": {
+        "$type": "color",
+        "$value": "{color.neutral.600}"
+      },
+      "inverse": {
+        "$type": "color",
+        "$value": "{color.neutral.900}"
+      }
+    },
+    "border": {
+      "subtle": {
+        "$type": "color",
+        "$value": "{color.neutral.750}"
+      },
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.600}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{color.neutral.0}"
+      }
+    },
+    "accent": {
+      "fg": {
+        "$type": "color",
+        "$value": "{color.violet.300}"
+      },
+      "subtle": {
+        "$type": "color",
+        "$value": "{color.violet.900}"
+      }
+    },
+    "status": {
+      "needs": {
+        "fg": {
+          "$type": "color",
+          "$value": "{color.orange.300}"
+        }
+      },
+      "running": {
+        "fg": {
+          "$type": "color",
+          "$value": "{color.neutral.400}"
+        }
+      },
+      "done": {
+        "fg": {
+          "$type": "color",
+          "$value": "{color.blue.300}"
+        }
+      },
+      "danger": {
+        "fg": {
+          "$type": "color",
+          "$value": "{color.red.300}"
+        }
+      }
+    }
+  }
+}

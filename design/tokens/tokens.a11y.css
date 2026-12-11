@@ -1,0 +1,78 @@
+/* Hand-written from tokens.hc.json, tokens.hc.light.json and the motion tokens. Load after tokens.css.
+   tokens.css is generated and never edited; these blocks live here so regenerating it keeps them. */
+
+@media (prefers-contrast: more) {
+  [data-theme="dark"],
+  :root:not([data-theme="light"]) {
+    --color-bg-default: var(--color-neutral-1000);
+    --color-surface-default: var(--color-neutral-1000);
+    --color-surface-raised: var(--color-neutral-1000);
+    --color-surface-sunken: var(--color-neutral-1000);
+    --color-surface-control: var(--color-neutral-900);
+    --color-surface-control-hover: var(--color-neutral-800);
+    --color-fg-default: var(--color-neutral-0);
+    --color-fg-muted: var(--color-neutral-150);
+    --color-fg-subtle: var(--color-neutral-200);
+    --color-fg-disabled: var(--color-neutral-500);
+    --color-fg-inverse: var(--color-neutral-1000);
+    --color-border-subtle: var(--color-neutral-300);
+    --color-border-default: var(--color-neutral-200);
+    --color-border-focus: var(--color-neutral-0);
+    --focus-ring-color: var(--color-border-focus);
+    --icon-color-default: var(--color-fg-muted);
+    --icon-color-strong: var(--color-fg-default);
+    --icon-color-disabled: var(--color-fg-disabled);
+    --color-status-needs-fg: var(--color-orange-300);
+    --color-status-running-fg: var(--color-neutral-200);
+    --color-status-done-fg: var(--color-blue-300);
+    --color-status-danger-fg: var(--color-red-300);
+    --border-width-rim: 3px;
+    --hud-plate-color: var(--color-neutral-1000);
+    --hud-plate-text-muted: var(--color-neutral-150);
+    --hud-glass-opacity: 1;
+    --hud-tone-opacity: 1;
+  }
+
+  [data-theme="light"] {
+    --color-fg-default: var(--color-neutral-1000);
+    --color-fg-muted: var(--color-neutral-800);
+    --color-fg-subtle: var(--color-neutral-750);
+    --color-fg-disabled: var(--color-neutral-650);
+    --color-border-subtle: var(--color-neutral-650);
+    --color-border-default: var(--color-neutral-900);
+    --color-border-focus: var(--color-neutral-1000);
+    --focus-ring-color: var(--color-border-focus);
+    --icon-color-default: var(--color-fg-muted);
+    --icon-color-strong: var(--color-fg-default);
+    --icon-color-disabled: var(--color-fg-disabled);
+    --border-width-rim: 3px;
+  }
+}
+
+/* Reduced transparency: glass becomes the solid tone recipe (D019). */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --hud-glass-opacity: var(--hud-tone-opacity);
+    --hud-glass-blur: 0px;
+  }
+}
+
+/* Reduced motion: every move becomes a short fade (D022). Motion off (a setting) stops all motion. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-spring-spatial: var(--duration-fade);
+    --motion-spring-effects: var(--duration-fade);
+    --motion-stagger: 0ms;
+    --motion-aim-scale: 1;
+    --motion-jelly: 0;
+  }
+}
+
+[data-motion="off"] {
+  --motion-spring-spatial: 0ms;
+  --motion-spring-effects: 0ms;
+  --motion-duration-reduced: 0ms;
+  --motion-stagger: 0ms;
+  --motion-aim-scale: 1;
+  --motion-jelly: 0;
+}

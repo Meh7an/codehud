@@ -1,0 +1,168 @@
+{
+  "$description": "High contrast over the dark values: the HUD and dark windows when the system asks for more contrast or the setting is on. Black plates, white text, 3px rims, no glass (D006, D015).",
+  "focus": {
+    "ring": {
+      "color": {
+        "$type": "color",
+        "$value": "{color.border.focus}"
+      },
+      "halo": {
+        "$type": "color",
+        "$value": "{color.border.halo}"
+      }
+    }
+  },
+  "icon": {
+    "color": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.fg.muted}"
+      },
+      "strong": {
+        "$type": "color",
+        "$value": "{color.fg.default}"
+      },
+      "danger": {
+        "$type": "color",
+        "$value": "{color.status.danger.fg}"
+      },
+      "disabled": {
+        "$type": "color",
+        "$value": "{color.fg.disabled}"
+      }
+    }
+  },
+  "color": {
+    "bg": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.1000}"
+      }
+    },
+    "surface": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.1000}"
+      },
+      "raised": {
+        "$type": "color",
+        "$value": "{color.neutral.1000}"
+      },
+      "sunken": {
+        "$type": "color",
+        "$value": "{color.neutral.1000}"
+      },
+      "control": {
+        "$type": "color",
+        "$value": "{color.neutral.900}"
+      },
+      "control-hover": {
+        "$type": "color",
+        "$value": "{color.neutral.800}"
+      }
+    },
+    "fg": {
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.0}"
+      },
+      "muted": {
+        "$type": "color",
+        "$value": "{color.neutral.150}"
+      },
+      "subtle": {
+        "$type": "color",
+        "$value": "{color.neutral.200}"
+      },
+      "disabled": {
+        "$type": "color",
+        "$value": "{color.neutral.500}"
+      },
+      "inverse": {
+        "$type": "color",
+        "$value": "{color.neutral.1000}"
+      }
+    },
+    "border": {
+      "subtle": {
+        "$type": "color",
+        "$value": "{color.neutral.300}"
+      },
+      "default": {
+        "$type": "color",
+        "$value": "{color.neutral.200}"
+      },
+      "focus": {
+        "$type": "color",
+        "$value": "{color.neutral.0}"
+      }
+    },
+    "accent": {
+      "fg": {
+        "$type": "color",
+        "$value": "{color.violet.300}"
+      }
+    },
+    "status": {
+      "needs": {
+        "fg": {
+          "$type": "color",
+          "$value": "{color.orange.300}"
+        }
+      },
+      "running": {
+        "fg": {
+          "$type": "color",
+          "$value": "{color.neutral.200}"
+        }
+      },
+      "done": {
+        "fg": {
+          "$type": "color",
+          "$value": "{color.blue.300}"
+        }
+      },
+      "danger": {
+        "fg": {
+          "$type": "color",
+          "$value": "{color.red.300}"
+        }
+      }
+    }
+  },
+  "border": {
+    "width": {
+      "rim": {
+        "$type": "dimension",
+        "$value": {
+          "value": 3,
+          "unit": "px"
+        }
+      }
+    }
+  },
+  "hud": {
+    "plate": {
+      "color": {
+        "$type": "color",
+        "$value": "{color.neutral.1000}"
+      },
+      "text-muted": {
+        "$type": "color",
+        "$value": "{color.neutral.150}"
+      }
+    },
+    "glass": {
+      "opacity": {
+        "$type": "number",
+        "$value": 1
+      }
+    },
+    "tone": {
+      "opacity": {
+        "$type": "number",
+        "$value": 1
+      }
+    }
+  }
+}

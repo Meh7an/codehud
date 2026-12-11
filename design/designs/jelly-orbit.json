@@ -1,0 +1,93 @@
+{
+  "$description": "Jelly orbit design. Overrides tokens.json for this design only; everything not listed here comes from the shared tokens.",
+  "$extensions": {
+    "codehud.design": {
+      "id": "e-jelly-orbit",
+      "name": "Jelly orbit",
+      "default": true,
+      "layout": "Chats are drops that fan out around a jelly hub; the default ring is a fan and the jelly wobble is firm (options: firm, off).",
+      "depthRecipe": "glass",
+      "depthNote": "Glass at 0.85 with a 16px blur; falls back to the 0.97 tone recipe.",
+      "plateTokens": "hud.glass",
+      "shadowTokens": null,
+      "cornerShape": "rounded",
+      "iconSet": "Phosphor",
+      "iconWeight": "fill",
+      "signatureMove": "A bridge of jelly stretches to the aimed drop and snaps back.",
+      "canvasArtboard": "JellyOrbit.dc.html",
+      "decisions": [
+        "D012",
+        "D016",
+        "D019",
+        "D020",
+        "D022"
+      ]
+    }
+  },
+  "font": {
+    "family": {
+      "text": {
+        "$type": "fontFamily",
+        "$value": [
+          "Outfit",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "display": {
+        "$type": "fontFamily",
+        "$value": [
+          "Outfit",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "code": {
+        "$type": "fontFamily",
+        "$value": [
+          "Sono",
+          "Noto Sans Mono",
+          "Noto Sans",
+          "ui-monospace",
+          "monospace"
+        ]
+      }
+    },
+    "xheight": {
+      "text": {
+        "$type": "number",
+        "$value": 0.475
+      },
+      "code": {
+        "$type": "number",
+        "$value": 0.482
+      }
+    }
+  },
+  "radius": {
+    "container": {
+      "$type": "dimension",
+      "$value": {
+        "value": 20,
+        "unit": "px"
+      }
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    }
+  }
+}

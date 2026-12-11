@@ -1,0 +1,94 @@
+{
+  "$description": "Hive design. Overrides tokens.json for this design only; everything not listed here comes from the shared tokens.",
+  "$extensions": {
+    "codehud.design": {
+      "id": "e3-hive",
+      "name": "Hive",
+      "default": false,
+      "layout": "Chats are hex cells in a honeycomb around the hub.",
+      "depthRecipe": "tone-and-rings",
+      "depthNote": "Solid tone at 0.97 with a 1px inner ring; no blur, no shadow.",
+      "plateTokens": "hud.tone",
+      "shadowTokens": null,
+      "cornerShape": "chamfered",
+      "iconSet": "Phosphor",
+      "iconWeight": "bold",
+      "signatureMove": "Cells snap into the grid with a short tick, no overshoot.",
+      "canvasArtboard": "Hive.dc.html",
+      "decisions": [
+        "D012",
+        "D016",
+        "D019",
+        "D020",
+        "D022"
+      ]
+    }
+  },
+  "font": {
+    "family": {
+      "text": {
+        "$type": "fontFamily",
+        "$value": [
+          "Oxanium",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "display": {
+        "$type": "fontFamily",
+        "$value": [
+          "Oxanium",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "code": {
+        "$type": "fontFamily",
+        "$value": [
+          "Martian Mono",
+          "Noto Sans Mono",
+          "Noto Sans",
+          "ui-monospace",
+          "monospace"
+        ]
+      }
+    },
+    "xheight": {
+      "text": {
+        "$type": "number",
+        "$value": 0.52
+      },
+      "code": {
+        "$type": "number",
+        "$value": 0.6
+      }
+    }
+  },
+  "radius": {
+    "container": {
+      "$type": "dimension",
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      },
+      "$description": "Chamfer cut size, not a round corner."
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": {
+        "value": 3,
+        "unit": "px"
+      }
+    }
+  }
+}

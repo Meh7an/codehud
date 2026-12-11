@@ -1,0 +1,104 @@
+{
+  "$description": "Console panel design. Overrides tokens.json for this design only; everything not listed here comes from the shared tokens.",
+  "$extensions": {
+    "codehud.design": {
+      "id": "b-console-panel",
+      "name": "Console panel",
+      "default": false,
+      "layout": "A solid side panel over the dimmed game, with chats as cards; not radial.",
+      "depthRecipe": "soft-shadows",
+      "depthNote": "Solid plate and soft shadow; the panel dims the game with color.bg.scrim.",
+      "plateTokens": "hud.plate",
+      "shadowTokens": [
+        "shadow.soft",
+        "shadow.panel"
+      ],
+      "cornerShape": "rounded",
+      "iconSet": "Phosphor",
+      "iconWeight": "regular",
+      "signatureMove": "The panel slides in and its cards rise in order.",
+      "canvasArtboard": "ConsolePanel.dc.html",
+      "decisions": [
+        "D012",
+        "D016",
+        "D019",
+        "D020",
+        "D022"
+      ]
+    }
+  },
+  "font": {
+    "family": {
+      "text": {
+        "$type": "fontFamily",
+        "$value": [
+          "Figtree",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "display": {
+        "$type": "fontFamily",
+        "$value": [
+          "Figtree",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "code": {
+        "$type": "fontFamily",
+        "$value": [
+          "Roboto Mono",
+          "Noto Sans Mono",
+          "Noto Sans",
+          "ui-monospace",
+          "monospace"
+        ]
+      }
+    },
+    "xheight": {
+      "text": {
+        "$type": "number",
+        "$value": 0.5
+      },
+      "code": {
+        "$type": "number",
+        "$value": 0.528
+      }
+    }
+  },
+  "radius": {
+    "container": {
+      "$type": "dimension",
+      "$value": {
+        "value": 20,
+        "unit": "px"
+      }
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": {
+        "value": 10,
+        "unit": "px"
+      }
+    },
+    "panel": {
+      "$type": "dimension",
+      "$value": {
+        "value": 28,
+        "unit": "px"
+      },
+      "$description": "Screen-facing corners of the side panel."
+    }
+  }
+}

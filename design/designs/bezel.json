@@ -1,0 +1,96 @@
+{
+  "$description": "Bezel design. Overrides tokens.json for this design only; everything not listed here comes from the shared tokens.",
+  "$extensions": {
+    "codehud.design": {
+      "id": "e5-bezel",
+      "name": "Bezel",
+      "default": false,
+      "layout": "A dial with a turning bezel; each chat is one notch.",
+      "depthRecipe": "soft-shadows-and-bevel",
+      "depthNote": "Solid plate, soft shadow and a top light edge.",
+      "plateTokens": "hud.plate",
+      "shadowTokens": [
+        "shadow.soft",
+        "shadow.bevel"
+      ],
+      "cornerShape": "rounded",
+      "iconSet": "Phosphor",
+      "iconWeight": "regular",
+      "signatureMove": "The ring clicks one notch per chat, with a rumble on a controller.",
+      "canvasArtboard": "Bezel.dc.html",
+      "decisions": [
+        "D012",
+        "D016",
+        "D019",
+        "D020",
+        "D022"
+      ]
+    }
+  },
+  "font": {
+    "family": {
+      "text": {
+        "$type": "fontFamily",
+        "$value": [
+          "Instrument Sans",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "display": {
+        "$type": "fontFamily",
+        "$value": [
+          "Instrument Sans",
+          "Noto Sans",
+          "Noto Sans Arabic",
+          "Noto Sans Hebrew",
+          "Noto Sans Devanagari",
+          "Noto Sans Thai",
+          "system-ui",
+          "sans-serif"
+        ]
+      },
+      "code": {
+        "$type": "fontFamily",
+        "$value": [
+          "Fragment Mono",
+          "Noto Sans Mono",
+          "Noto Sans",
+          "ui-monospace",
+          "monospace"
+        ]
+      }
+    },
+    "xheight": {
+      "text": {
+        "$type": "number",
+        "$value": 0.51
+      },
+      "code": {
+        "$type": "number",
+        "$value": 0.524
+      }
+    }
+  },
+  "radius": {
+    "container": {
+      "$type": "dimension",
+      "$value": {
+        "value": 20,
+        "unit": "px"
+      }
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": {
+        "value": 13,
+        "unit": "px"
+      }
+    }
+  }
+}
