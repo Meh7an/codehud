@@ -1,0 +1,1 @@
+{"hookSpecificOutput":{"decision":{"behavior":"allow","updatedPermissions":[{"destination":"session","directories":["/Users/dev/scratch"],"type":"addDirectories"},{"destination":"session","mode":"acceptEdits","type":"setMode"}]},"hookEventName":"PermissionRequest"}}

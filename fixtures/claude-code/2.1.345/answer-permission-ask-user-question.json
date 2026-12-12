@@ -1,0 +1,1 @@
+{"hookSpecificOutput":{"decision":{"behavior":"allow","updatedInput":{"answers":{"Which color do you prefer?":"Green"},"questions":[{"header":"Color","multiSelect":false,"options":[{"description":"Red","label":"Red"},{"description":"Green","label":"Green"},{"description":"Blue","label":"Blue"}],"question":"Which color do you prefer?"}]}},"hookEventName":"PermissionRequest"}}

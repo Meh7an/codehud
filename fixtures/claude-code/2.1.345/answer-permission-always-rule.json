@@ -1,0 +1,1 @@
+{"hookSpecificOutput":{"decision":{"behavior":"allow","updatedPermissions":[{"behavior":"allow","destination":"localSettings","rules":[{"ruleContent":"domain:example.com","toolName":"WebFetch"}],"type":"addRules"}]},"hookEventName":"PermissionRequest"}}
