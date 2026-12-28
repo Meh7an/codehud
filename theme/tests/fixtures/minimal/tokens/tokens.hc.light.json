@@ -1,0 +1,8 @@
+{
+  "$description": "High contrast over the light values, for the generator tests.",
+  "color": {
+    "fg": {
+      "muted": { "$type": "color", "$value": "{color.neutral.0}" }
+    }
+  }
+}

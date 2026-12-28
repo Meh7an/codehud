@@ -1,0 +1,24 @@
+{
+  "$description": "The default design of the generator tests.",
+  "$extensions": {
+    "codehud.design": {
+      "id": "fixture-one",
+      "name": "One",
+      "default": true,
+      "layout": "A ring.",
+      "depthRecipe": "glass",
+      "depthNote": "Glass.",
+      "plateTokens": "hud.glass",
+      "shadowTokens": null,
+      "cornerShape": "rounded",
+      "iconSet": "Phosphor",
+      "iconWeight": "fill",
+      "signatureMove": "It wobbles.",
+      "canvasArtboard": "One.dc.html",
+      "decisions": ["D012"]
+    }
+  },
+  "radius": {
+    "control": { "$type": "dimension", "$value": { "value": 12, "unit": "px" } }
+  }
+}

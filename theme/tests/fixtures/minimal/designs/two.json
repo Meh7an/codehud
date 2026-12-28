@@ -1,0 +1,32 @@
+{
+  "$description": "A second design of the generator tests, with its own display face.",
+  "$extensions": {
+    "codehud.design": {
+      "id": "fixture-two",
+      "name": "Two",
+      "default": false,
+      "layout": "Rows.",
+      "depthRecipe": "tone-and-rings",
+      "depthNote": "Tone.",
+      "plateTokens": "hud.tone",
+      "shadowTokens": ["shadow.soft"],
+      "cornerShape": "chamfered",
+      "iconSet": "Phosphor",
+      "iconWeight": "bold",
+      "signatureMove": "Rows slide in.",
+      "canvasArtboard": "Two.dc.html",
+      "decisions": ["D012"]
+    }
+  },
+  "font": {
+    "family": {
+      "display": { "$type": "fontFamily", "$value": ["Chakra Petch", "Noto Sans"] }
+    },
+    "xheight": {
+      "display": { "$type": "number", "$value": 0.498 }
+    }
+  },
+  "radius": {
+    "panel": { "$type": "dimension", "$value": { "value": 28, "unit": "px" } }
+  }
+}

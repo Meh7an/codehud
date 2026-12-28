@@ -1,0 +1,53 @@
+{
+  "$description": "A tokens.json for the minimal fixture in which color.fg.default points to a token that does not exist.",
+  "color": {
+    "neutral": {
+      "0": {
+        "$type": "color",
+        "$value": { "colorSpace": "srgb", "components": [1, 1, 1], "alpha": 1, "hex": "#ffffff" }
+      },
+      "900": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0784, 0.0902, 0.1137],
+          "alpha": 1,
+          "hex": "#14171d"
+        }
+      }
+    },
+    "fg": {
+      "default": { "$type": "color", "$value": "{color.neutral.missing}" },
+      "muted": { "$type": "color", "$value": "{color.neutral.900}" }
+    }
+  },
+  "radius": {
+    "control": { "$type": "dimension", "$value": { "value": 8, "unit": "px" } }
+  },
+  "font": {
+    "family": {
+      "text": { "$type": "fontFamily", "$value": ["Outfit", "Noto Sans"] },
+      "display": { "$type": "fontFamily", "$value": ["Outfit", "Noto Sans"] }
+    }
+  },
+  "shadow": {
+    "soft": {
+      "$type": "shadow",
+      "$value": {
+        "color": { "colorSpace": "srgb", "components": [0, 0, 0], "alpha": 0.55, "hex": "#000000" },
+        "offsetX": { "value": 0, "unit": "px" },
+        "offsetY": { "value": 16, "unit": "px" },
+        "blur": { "value": 36, "unit": "px" },
+        "spread": { "value": 0, "unit": "px" }
+      }
+    }
+  },
+  "hud": {
+    "glass": {
+      "opacity": { "$type": "number", "$value": 0.85 }
+    },
+    "tone": {
+      "opacity": { "$type": "number", "$value": 0.97 }
+    }
+  }
+}

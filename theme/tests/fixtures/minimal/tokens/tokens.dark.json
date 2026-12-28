@@ -1,0 +1,8 @@
+{
+  "$description": "Dark overrides for the generator tests.",
+  "color": {
+    "fg": {
+      "default": { "$type": "color", "$value": "{color.neutral.0}" }
+    }
+  }
+}

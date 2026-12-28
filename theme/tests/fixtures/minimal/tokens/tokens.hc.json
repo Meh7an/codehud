@@ -1,0 +1,8 @@
+{
+  "$description": "High contrast over the dark values, for the generator tests.",
+  "hud": {
+    "glass": {
+      "opacity": { "$type": "number", "$value": 1 }
+    }
+  }
+}
