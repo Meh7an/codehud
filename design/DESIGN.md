@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | State | Locked |
-| Locked on | 2026-12-11 |
+| Locked on | 2026-12-11; changed 2026-12-28 (M0.12, the in-game overlay, D042-D062) |
 | Skill version | 1.0.0 |
-| Produced by | wizard mode on Claude Code, with every option shown on a Claude Design canvas |
-| Decision log | `design/_archive/decision-log.yaml` (41 records, 26 active) |
+| Produced by | wizard mode on Claude Code, with every option shown on a Claude Design canvas; change mode for M0.12 |
+| Decision log | `design/_archive/decision-log.yaml` (62 records, 30 active) |
 | Visual reference | The design canvas: https://claude.ai/artifact/QVq4H7kJqBG3TC7GP25v5K (every option board and the eight interactive prototypes; board sources copied to `design/_archive/previews/`) |
 
 Load before designing or building anything in this project:
@@ -41,8 +41,10 @@ Precedence: the user's brief, then this spec, then the skill defaults. The hard 
 | The job and audience wording in S1 | Recorded from the brief; not corrected | Not corrected |
 | Default corner is bottom right | Used in the S20 screens; no stage asked | No |
 | Hold-to-confirm takes 600 ms | Starting value at S20, to tune in testing | No |
-| Keyboard summon is Ctrl+Option+Space | Placeholder since S6; remappable in Settings | No |
+| Keyboard summon is Ctrl+Option+Space | Placeholder since S6; remappable in Settings. It is macOS's own input-source shortcut (M0.10), left out of M0.12 at the user's choice | No |
 | The exact change Setup makes to Claude Code's settings | The preview box shows a placeholder hook entry | No: see Content needed |
+| Backup sound and rumble values (`backup-cue.*`) | Starting values at S16 (D059), to tune in M7.5 | No |
+| The Xbox Game Bar widget can host the HUD | Researched in M0.9, not built; its place in the backup order is a design, not a proven path | No: royal-pc runs decide |
 
 ## Decisions
 
@@ -54,30 +56,34 @@ Generated from the decision log; one row per active record. Superseded records s
 | S1 | Product framing | frame.answer-from-anywhere | The brief names one job and one audience | one-way | auto | 2026-12-11 |
 | S2 | Platform and stack | stack.native-wgpu-renderer (fallback Bevy) | Lightest beside a running game; full shader control for the designs | one-way | user | 2026-12-11 |
 | S3 | Accessibility | a11y.aa-plus | Unknown backgrounds, controller focus and heavy motion need focus appearance and motion off | one-way | user | 2026-12-11 |
-| S4 | Scope | scope.balanced | Whole path to the first HUD answer in L0, plus interrupt and quiet mode | one-way | user | 2026-12-11 |
-| S5 | Core flow | flow.hold-aim-release | The user's own gesture; face buttons stay with the game | two-way | user | 2026-12-11 |
-| S5 | Free reply | Other item in every option set: voice first on a gamepad, typing on a keyboard | User request | two-way | user, kept after D012 (D027) | 2026-12-11 |
-| S6 | Navigation | Chats-only ring; Settings on the top face button (X on Nintendo); Cmd or Ctrl comma | Keeps the ring for chats | one-way | user, kept after D012 (D028) | 2026-12-11 |
-| S6 | Button glyphs | Follow the device in use: keyboard, Xbox, PlayStation, Nintendo | User request | two-way | user, kept after D012 (D029) | 2026-12-11 |
-| S7 | Key screens, round 1 | at rest badge and ticker; answering card with context; result reading panel | Name the question, never approve blind, read without leaving the game | two-way | user, kept after D012 (D030) | 2026-12-11 |
-| S7 | Key screens, round 2 | setup window; live reading panel for peeking; sidebar Settings window | Transparent first run, one reading panel, room for the gallery and remapping | two-way | user, kept after D012 (D031) | 2026-12-11 |
-| S8 | Disclosure | disclosure.balanced | Every action one tilt away; slow path teaches the flick | two-way | user, kept after D012 (D032) | 2026-12-11 |
+| S4 | Scope | scope.balanced plus the in-game layer: drawing inside games, the opt-in, exclusions, anti-cheat protection and the backup all in version 1; per game: include or exclude, corner, size, backup kind, opener, quiet mode | Everything the user asked for in version 1, tuned where players need it; including anti-cheat games stays in the Settings window | one-way | user (D042) | 2026-12-28 |
+| S5 | Core flow | flow.hold-aim-release, unchanged inside included games (input captured) | The user's own gesture; face buttons stay with the game | two-way | user, kept after D042 (D043) | 2026-12-28 |
+| S5 | Free reply | Other item in every option set: voice first on a gamepad, typing on a keyboard; typed inside the game too | User request | two-way | user, kept after D042 (D044) | 2026-12-28 |
+| S5 | Choosing games in Setup | A fourth step, Games: inside or outside, neither picked; Linux then asks for input capture | Its own consent, after the HUD has been seen working | two-way | user (D045) | 2026-12-28 |
+| S5 | Answering from the backup | Hold View, oldest question first; spoken answers while aiming; releasing View sends | No R3 press reaches the game; one question at a time suits answering by ear | two-way | user (D046) | 2026-12-28 |
+| S6 | Navigation | Chats-only ring; Settings on the top face button (X on Nintendo); Cmd or Ctrl comma; with a game in front the settings ring knows the game; Games section after Controls; a game section in the tray | One level, values change in place; a covered minimap is fixed without leaving the game | one-way | user (D047) | 2026-12-28 |
+| S6 | Button glyphs | Follow the device in use: keyboard, Xbox, PlayStation, Nintendo; View joins as the backup opener | User request | two-way | user, kept after D042 (D048) | 2026-12-28 |
+| S7 | Key screens, round 1 | at rest badge and ticker; answering card with context; result reading panel; drawn inside games too | Name the question, never approve blind, read without leaving the game | two-way | user, kept after D042 (D049) | 2026-12-28 |
+| S7 | Key screens, round 2 | setup window (now four steps); live reading panel for peeking; sidebar Settings window (now eight sections) | Transparent first run, one reading panel, room for the gallery and remapping | two-way | user, kept after D042 (D050) | 2026-12-28 |
+| S7 | Key screens, round 3 | Games step with two choice cards; Games section as one list that opens in place; anti-cheat dialog with the safe answer first | A clear choice, one list, a warning that defaults to safe | two-way | user (D051) | 2026-12-28 |
+| S7 | Key screens, round 4 | per-system steps in the game's row; backup chosen by itself (corner, Game Bar, second display, speech); the desktop corner and size in games unless the game has its own; Linux udev rule from the package; GNOME XWayland backup corner | Steps and reasons where the game is; one corner model everywhere | two-way | user (D052) | 2026-12-28 |
+| S8 | Disclosure | disclosure.balanced | Every action one tilt away; slow path teaches the flick | two-way | user, kept after D042 (D053) | 2026-12-28 |
 | S9 | Style direction | Eight designs: Jelly orbit (default, fan, firm wobble), Half pie, Hive, Orbits, Bezel, Radar lock, Tactical HUD, Console panel | The user took the radial family and kept the two panel designs | two-way | user | 2026-12-11 |
 | S10 | Color | color.semantic-data, signal status | Color for status only, bright enough over any game | two-way | user | 2026-12-11 |
 | S11 | Typography | type.per-design-kits, 16 OFL families | Each design keeps its type; trade-offs designed out | two-way | user | 2026-12-11 |
-| S12 | Density | layout.calm, Comfortable with a Compact setting | Readable mid-game; one footprint across designs | two-way | user, kept after D012 (D033) | 2026-12-11 |
-| S13 | Radius and depth | Per design: glass, tone and rings, soft shadows with or without bevel; glass by default | Depth follows each design | two-way | user, kept after D012 (D034) | 2026-12-11 |
+| S12 | Density | layout.calm, Comfortable with a Compact setting; the same inside games, sized by the display | Readable mid-game; one footprint across designs | two-way | user, kept after D042 (D054) | 2026-12-28 |
+| S13 | Radius and depth | Per design: glass, tone and rings, soft shadows with or without bevel; glass by default; the tone recipe inside a game's frame | Depth follows each design; a game's frame has no system blur | two-way | user, kept after D042 (D055) | 2026-12-28 |
 | S14 | Icons | icons.phosphor, one weight per design | One licensed set, a voice per design | two-way | user | 2026-12-11 |
-| S14 | Imagery | skipped | The HUD shows no photos or illustrations | two-way | auto (D038) | 2026-12-11 |
-| S15 | Motion | motion.c-friendly, firm springs and per-design signature moves | The firm jelly as one spring for the HUD | two-way | user, kept after D012 (D035) | 2026-12-11 |
-| S16 | Components | components.custom-kit-on-own-renderer | One kit keeps every design's look in the windows | one-way | user, kept after D012 (D036) | 2026-12-11 |
-| S17 | Copy voice | voice.plain | Short full sentences that still say how to recover | two-way | user, kept after D012 (D037) | 2026-12-11 |
-| S18 | Data visualization | skipped | No charts; counts and timers are text | two-way | auto (D039) | 2026-12-11 |
+| S14 | Imagery | Each game's own icon at 24 px in the Games list (a controller glyph when none is found); small flat drawn pictures on Setup's choice cards; none in the HUD | Games are told apart at a glance, from icons already on the computer | two-way | user (D056) | 2026-12-28 |
+| S15 | Motion | motion.c-friendly, firm springs and per-design signature moves | The firm jelly as one spring for the HUD | two-way | user, kept after D042 (D057) | 2026-12-28 |
+| S16 | Components | components.custom-kit-on-own-renderer, plus eight parts for games; the kit draws the anti-cheat dialog | One kit keeps every design's look, the warning included | one-way | user (D059) | 2026-12-28 |
+| S17 | Copy voice | voice.plain; 94 strings for games; the tray says "Show CodeHUD inside {game}" | Short full sentences that still say how to recover; a setting names its on state | two-way | user (D060) | 2026-12-28 |
+| S18 | Data visualization | skipped | No charts; counts and timers are text | two-way | auto, kept after D042 (D058) | 2026-12-28 |
 | S19 | Handoff | handoff.code-first | The repo is where the Rust build happens | two-way | user | 2026-12-11 |
-| S20 | App icon | 20A jelly and drops: flat, two tones; hub, bridge and orange drop at 24 px and below; tray idle one circle, needs you hub, bridge and drop | Carries the default design and the needs-you state into the Dock and the tray | two-way | user | 2026-12-11 |
-| S20 | Lock | locked | Checks run and passed; see Accessibility | n/a | user | 2026-12-11 |
+| S20 | App icon | 20A jelly and drops: flat, two tones; hub, bridge and orange drop at 24 px and below; tray idle one circle, needs you hub, bridge and drop | Carries the default design and the needs-you state into the Dock and the tray | two-way | user, kept after D042 (D061) | 2026-12-28 |
+| S20 | Lock | locked again after M0.12 | Checks run and passed; see Accessibility | n/a | user (D062) | 2026-12-28 |
 
-"Kept after D012": D012 replaced D002 to add the two panel designs; the records that depended on D002 were re-recorded unchanged. Overrides the user waived by name: none.
+"Kept after D012": D012 replaced D002 to add the two panel designs; the records that depended on D002 were re-recorded unchanged. "Kept after D042": M0.12 changed the scope (S4) to add the in-game overlay; the stages downstream of it were rerun and kept, with in-game notes in their values. Overrides the user waived by name: none.
 
 ## Foundations
 
@@ -107,9 +113,11 @@ High contrast (`tokens.hc.json`, `tokens.hc.light.json`): black plates, white te
 
 - Type: one kit per design, three roles (text, display, code); the default design uses Outfit and Sono. Roles `type.display`, `type.headline`, `type.title`, `type.body`, `type.label`, `type.caption`, `type.code`. Sizes are reference sizes at a 0.5 x-height (13, 15, 17, 20, 26, 32); the renderer scales each face by 0.5 divided by its measured x-height, with a 6.5px x-height floor. Identifiers always in the code font, ligatures off. One fallback chain: bundled Noto Sans for Latin, Greek, Cyrillic, Arabic, Hebrew, Devanagari and Thai, then the system's Chinese, Japanese and Korean fonts. Only the active design's fonts load.
 - Space: ramp 0, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64; semantic `space.inset|stack|inline|gap.*`. Density Comfortable (card padding 16, gap 8, answers 32, ring radius 180, slots 48) or Compact (12, 6, 28, 150, 40); couch scale 1.5 multiplies every HUD size.
-- Radius and depth: per design (see `design/designs/`). Glass at 0.85 opacity with a 16px blur, never below 0.85, never glass on glass, upper layers solid; falls back to the 0.97 tone recipe without system blur, with reduce transparency, with high contrast or with the Solid panels setting. Nested corners: inner equals outer minus padding. Corner sizes in use in the default design and the windows: 4 (nested), 8, 20 and full. Focus: 2px ring, 2px offset, dark halo.
+- Radius and depth: per design (see `design/designs/`). Glass at 0.85 opacity with a 16px blur, never below 0.85, never glass on glass, upper layers solid; falls back to the 0.97 tone recipe without system blur, with reduce transparency, with high contrast or with the Solid panels setting. Inside a game the HUD is drawn into the game's own frame, which has no system blur, so glass designs always use the tone recipe there; the backup corner window over a game keeps system glass (D055). Nested corners: inner equals outer minus padding. Corner sizes in use in the default design and the windows: 4 (nested), 8, 20 and full. Focus: 2px ring, 2px offset, dark halo.
 - Icons: Phosphor, currentColor, 24px grid; weight per design (Radar lock thin; Orbits, Bezel, Console panel regular; Hive, Tactical HUD bold; Jelly orbit fill; Half pie duotone). Sizes `icon.size.sm|md|lg|xl` (16, 20, 24, 32). Imagery: none in the HUD.
 - Motion: one spring for position and scale (damping 0.75, stiffness 438.65, 382 ms, 2.84% overshoot) and one for color and opacity (damping 1, 279 ms); stagger 35 ms; aimed answer scale 1.3; per-design signature moves. Stick aiming animates, keyboard aiming is instant. Reduced motion: every move becomes a 160 ms fade. Motion off: no motion. Looping motion calms after 10 s and stops in quiet mode. Only transform and opacity animate.
+- Backup cues (D046, D059): sound and rumble where nothing may be drawn, from `backup-cue.*` in the tokens: a chat needs you (one 400 ms pulse, strong), aim moves (20 ms, light), holding to confirm (a light pulse every 150 ms), sent (two 60 ms pulses 80 ms apart), taken back (one 60 ms pulse), not sent (three 40 ms pulses 60 ms apart). Starting values, to tune in M7.5. Rumble follows the Rumble setting; sounds follow the system volume.
+- In games (D052, D054): the HUD uses the desktop corner and size unless the game has its own, kept 24 px inside the game's edges; sizes follow the display, not the game's render size; density and couch size apply as everywhere.
 
 ## Components
 
@@ -121,24 +129,31 @@ Foundation: components.custom-kit-on-own-renderer, with AccessKit. Size ladder: 
 | Chat drop | needs, running, done | slot size | default, aimed, focused, working, error, done | components.html, HUD |
 | Answer item | a drop with its number (the number key) or an icon (Later, Other, Open in terminal, Try again), label set outward from the hub | slot 40, 48, couch 72 | all nine | components.html, HUD |
 | Question card | question, permission | card padding by density | default, focused, working, error, done | components.html, HUD |
-| Ticker | needs, done, offline | label size | default, pointer over, focused, pressed, error, done | components.html, HUD |
+| Ticker | needs, done, offline, backup line (once per game, D049) | label size | default, pointer over, focused, pressed, error, done | components.html, HUD |
 | Toast with Undo | sent | label size | default, pointer over, focused, pressed, disabled (window passed), working, error, done | components.html, HUD |
 | Other composer | voice, typing | card | all but pressed | components.html, HUD |
 | Reading panel | result, live output | panel | default, focused, working, error, done | components.html, HUD |
-| Hint bar | keyboard, Xbox, PlayStation, Nintendo | label size | default, disabled | components.html, HUD |
-| Settings ring item | value cycling | 28, 32, couch | default, aimed, focused, pressed, disabled, done | components.html, HUD |
+| Hint bar | keyboard, Xbox, PlayStation, Nintendo; backup: View, Hold to answer (D048) | label size | default, disabled | components.html, HUD |
+| Settings ring item | value cycling; the game in front (first, Inside or Backup, D047); per-game items read "For {game}" | 28, 32, couch | default, aimed, focused, pressed, disabled, done | components.html, HUD |
 | Hold to confirm | always allow, interrupt, archive; progress shown as a ring on the aimed drop | 28, 32, couch | all nine | components.html, HUD |
-| Button | primary, secondary | 32 | all nine | components.html, windows |
+| Button | primary, secondary, danger (Include anyway, D059) | 32 | all nine | components.html, windows |
 | Switch | on, off | 24 high | default, pointer over, aimed, focused, pressed, disabled, done | components.html, windows |
 | Segmented control | density, motion | 28 segments | default, pointer over, aimed, focused, pressed, disabled, done | components.html, windows |
 | Select | corner | 32 | default, pointer over, aimed, focused, pressed, done | components.html, windows |
 | Size slider | HUD size | 24 target | default, pointer over, aimed, focused, pressed, disabled, done | components.html, windows |
 | Design gallery tile | eight designs | 150 wide | all but disabled | components.html, windows |
 | Button remap field | per action | 32 | default, pointer over, aimed, focused, pressed, working (waiting), error (clash), done | components.html, windows |
-| Setup steps | three steps | label size | default, focused, working, error, done | components.html, windows |
+| Setup steps | four steps: find, connect, try, games (D045) | label size | default, focused, working, error, done | components.html, windows |
 | Change preview box | settings diff | fluid | default, focused, error, done | components.html, windows |
-| Status banner | info, error, done | fluid | default, focused, working, error, done | components.html, windows |
-| Sidebar item | seven sections | 32 | default, pointer over, aimed, focused, pressed, done (current) | components.html, windows |
+| Status banner | info, error, done; Linux input permission with its action (D052) | fluid | default, focused, working, error, done | components.html, windows |
+| Sidebar item | eight sections, Games after Controls (D047) | 32 | default, pointer over, aimed, focused, pressed, done (current) | components.html, windows |
+| Choice card | inside, outside (Setup step 4, D051) | 180 wide | default, pointer over, aimed, focused, pressed, done (picked) | components.html, windows |
+| Game row | closed, open with per-game settings, with a step, can't draw inside (D051, D052) | 48 high | default, pointer over, aimed, focused, pressed, disabled, working, error, done | components.html, windows |
+| Game state chip | inside, backup, anti-cheat (danger), can't draw inside, needs a step | 24 high | static | components.html, windows |
+| Game icon | the game's own, controller fallback (D056) | 24 | static | components.html, windows |
+| Copy field | the launch option (D052) | 32 | default, pointer over, aimed, focused, pressed, error, done | components.html, windows |
+| Step check | waiting, drawn inside, started without CodeHUD | label size | working, error, done | components.html, windows |
+| Dialog | danger confirm over a scrim; alert role; safe button focused (D059) | 360 to 400 wide | default, focused | components.html, windows |
 
 States are the kit's nine (D036): default, pointer over, aimed, focused, pressed, disabled, working, error, done. Aimed is the strongest highlight; a disabled item explains why when aimed; every state is marked by shape or icon as well as color. States that do not apply to a component are noted on the sheet with the reason.
 
@@ -146,6 +161,9 @@ States are the kit's nine (D036): default, pointer over, aimed, focused, pressed
 
 - Navigation (S6): a chats-only ring, oldest waiting first, eight in the fan and chats 9 to 16 on an outer ring by full tilt; inside a chat, its answers and Other (answer depth 2). Settings: the top face button while the HUD is open, a violet ring of Quiet mode, Design, Corner and size, Controls and Rumble, values changing in place; the Settings window for mouse users. The top button passes to the game while the HUD is closed.
 - Flow (S5): hold the right-stick button, aim, release on a chat to open it, click the stick on an answer to send. One commit point; a centered release cancels or goes back; Always allow, Interrupt and Archive need a hold (Allow once sends on the click); every sent answer can be undone for 2 s. Keyboard: arrows or number keys, Return sends, Escape goes back, typing opens Other.
+- Games (D042, D047): with a game in front, the settings ring's first item is the game (Inside or Backup), and Quiet mode, Corner and size and Controls set that game's own values, named with it; Design and Rumble stay global; backup kind is set in Settings › Games. Away from games the ring sets the defaults. Including an anti-cheat game happens only in the Settings window, after the dialog. The tray shows "Show CodeHUD inside {game}" and "{game} settings" for the game in front. Excluding a running game takes effect at once where CodeHUD can leave safely, otherwise at the next start; including takes effect at the next start where CodeHUD can't join a running game (macOS, Linux).
+- Opt-in (D045): Setup step 4 asks once, neither answer picked; off until yes. Linux then asks for input capture (a packaged udev rule; an AppImage or tarball asks for the password once).
+- Backup (D046, D052): wherever CodeHUD doesn't draw inside a game (opt-in off, excluded, anti-cheat, can't draw inside), it uses the best backup that shows, in order: the corner window where the system shows it over the game (GNOME through XWayland), the Xbox Game Bar widget in Windows exclusive full screen (provisional), a second display, then speech, sound and rumble. Backup kind per game overrides the order. Every press also reaches the game there, so the opener is View: hold it to open on the oldest waiting question, aim with the right stick (each answer is spoken, with a tick), release View to send; the 2 s undo is "Hold View to undo". Speech joins only when nothing can be drawn, or with Always speak questions on. One ticker line per game says why it runs on the backup.
 - Disclosure (S8): each state shows its own ring. Waiting: answers, Other, Later. Running: Peek, Interrupt, Open in terminal, Other. Done: Read result, Open in terminal, Archive, Other. Other is always last and Open in terminal always third. The ring draws after 250 ms; a faster flick acts without drawing it; sending still needs the stick click; a one-time tip teaches flicks.
 
 ### Key screens
@@ -158,6 +176,10 @@ States are the kit's nine (D036): default, pointer over, aimed, focused, pressed
 | Peeking | screen.peek-live-reading-panel | `design/screens/hud.html` | live output with Jump to newest |
 | First run | screen.setup-window | `design/screens/windows.html` | found, not found, change preview, applying, apply failed, waiting for the test answer, done; light and dark |
 | Settings | screen.settings-sidebar | `design/screens/windows.html` | General, Design gallery, Controls with a clash, Voice without a microphone, Connection lost, Accessibility; light and dark |
+| First run, Games step | screen.setup-games-choice-cards | `design/screens/windows.html` | nothing picked, Linux input capture, done; light and dark (D051) |
+| Settings, Games | screen.games-one-list-in-place, screen.steps-in-game-row, screen.anticheat-dialog | `design/screens/windows.html` | the game in front open, a macOS step, the anti-cheat dialog, Linux without input capture; light and dark (D051, D052) |
+| Settings ring in a game | screen.ingame-desktop-corner-per-game | `design/screens/hud.html` | the game first, per-game items, tone recipe (D047, D052, D055) |
+| Backup | screen.backup-best-available | `design/screens/hud.html` | the corner window over an anti-cheat game, the backup ticker line, the View hint (D046, D052) |
 
 The eight designs draw the HUD screens their own way; the canvas prototypes are the reference for each design's look.
 
@@ -174,7 +196,7 @@ The eight designs draw the HUD screens their own way; the canvas prototypes are 
 
 - Voice: voice.plain. Formality neutral, enthusiasm low, reading grade 7 or lower, sentence case, at most one exclamation mark and never in errors.
 - Tone map: no humor in errors, permissions, interrupts or anything destructive.
-- Glossary: preferred terms chat, answer, needs you, done, running; avoided terms session, task, submit; "Claude Code" only in setup, connection and empty states; "Claude" when it is the actor ("Hold to stop Claude").
+- Glossary: preferred terms chat, answer, needs you, done, running; for games: inside, outside, backup, anti-cheat, include, exclude (D060); avoided terms session, task, submit; "Claude Code" only in setup, connection and empty states; "Claude" when it is the actor ("Hold to stop Claude").
 - Numbers and dates: the system's language and region; counts use ICU plurals (`badge.*` in the strings file); no string concatenation.
 - Canonical strings, from `design/content/strings.en.json`:
   1. Button: "Make this change"
@@ -187,7 +209,7 @@ The eight designs draw the HUD screens their own way; the canvas prototypes are 
   8. Onboarding line: "CodeHUD reads your chats and sends your answers back. Here is the change it makes, before it makes it."
   9. Loading text: "Loading the result"
   10. Success message: "You're set. Answers you send from the corner go straight to Claude Code."
-- Lint: `copy_lint.py` on all 129 strings, 0 errors, 0 warnings.
+- Lint: `copy_lint.py` on all 223 strings (129 at the lock, 94 added in M0.12), 0 errors, 0 warnings.
 
 ### Content needed
 
@@ -196,6 +218,11 @@ The eight designs draw the HUD screens their own way; the canvas prototypes are 
 | The exact change Setup makes to Claude Code's settings (the preview shows a placeholder hook entry) | Setup, Connect step; change preview box | The milestone that builds the Claude Code connection | Open |
 | App icon production files: layered Icon Composer file for macOS, ICO 16 to 256 with unplated forms, Linux PNG set, tray PNGs, all exported from the SVG sources in `design/assets/app-icon/` | App bundle, tray | Build milestone for packaging | Open |
 | Sample project names, questions and output in specs (api-server, web-app, Redis) | All spec pages | Sample data only; never shipped | Labelled sample |
+| Sample game names in specs (Hades, Geometry Dash, Rocket League, Moonlight, Super Hexagon) and the grey sample game icon | Games screens and components | Sample data only; real names come from the user's own games | Labelled sample |
+| The backup sounds: needs-you chime, soft tick, rising ticks, sent chime, undo chime, low tone | Backup (D046, D059) | The milestone that builds the backup (M7.5); license to check | Open |
+| The Xbox Game Bar widget's own layout (the same HUD parts in Game Bar's panel) | Backup on Windows (D052) | M0.9 royal-pc runs, then M7.5 | Provisional |
+| The step for games started outside Steam on macOS and Linux (the launch wrapper without Steam's launch options) | Settings › Games (D052) | M7.4 (macOS), M7.2 (Linux); strings and screen to design | Open |
+| The built-in anti-cheat list and the names shown in `{antiCheat}` | Games rows, anti-cheat dialog | M1.3 (data file), M2.5 (policy) | Open |
 
 Licenses to carry: Phosphor Icons (MIT, keep the notice); all 16 interface fonts and the Noto fallback fonts (SIL Open Font License 1.1, keep the license text, do not sell the fonts alone, keep Reserved Font Names off modified versions).
 
@@ -213,6 +240,7 @@ Skipped (D039): CodeHUD shows no charts; counts and timers are text. If usage hi
 - Accepted exceptions: none.
 - Checks run at lock: contrast on 71 semantic pairs (all pass); `lint_ui.py` on the component sheet and screens (0 errors, 0 warnings); `copy_lint.py` on 129 strings (0 errors, 0 warnings); renders of every page in headless Chrome; a separate evaluator over four rounds (final scores 4 of 5 on all six rubric axes, accepted); restraint pass (removed the glass saturation boost); `check_spec.py` (pass).
 - Fixed during verification: dark tertiary text (4.15:1 on glass over white, now 5.05:1); the focus ring resolving to the light value inside dark sections (focus and icon aliases now repeat in every theme file).
+- Checks run for M0.12 (2026-12-28): contrast on 31 new pairs (all pass; APCA advisory under Lc 60 on the danger button, 49.9, and the aimed settings ring item, 50.8); `copy_lint.py` on all 223 strings (0 errors, 0 warnings); `lint_ui.py` on the component sheet and both screen pages (0 errors, 0 warnings); `check_spec.py` (pass); every new frame and row looked at in the desktop app's browser pane, with the token values injected because the pane cannot load the pages' relative stylesheet. Fixed: the hint bar over the aimed label in the settings ring frame, switches shrinking in long setting rows, secondary buttons vanishing on sunken panels in the light theme. Not run: a separate evaluator and headless Chrome renders. Anti-cheat: the warning is a kit dialog with the alert role and the safe button focused; Escape and Return keep the game outside.
 - Not run, carried into the build: keyboard and controller operation, screen-reader output, 200% text scaling and frame time with glass over games all need the running app; the spec pages are references, not the product.
 
 ## Handoff
@@ -231,3 +259,4 @@ Skipped (D039): CodeHUD shows no charts; counts and timers are text. If usage hi
 | 2026-12-11 | Dark tertiary text moved to #a0a8b5 | Failed 4.5:1 on glass over white (4.15:1) | D041 |
 | 2026-12-11 | Glass saturation boost removed | Restraint pass | D041 |
 | 2026-12-11 | Specs revised after the separate evaluator: Jelly orbit drops and bridge in the HUD screens, hold moved to Always allow, remap clash on the right row, real hooks format in the setup preview, neutral Listening and hold colors, 24px Undo, four corner sizes, distinct gallery previews, sample-data labels | Evaluator scored Philosophy, Hierarchy and Execution 3 of 5 | D041 |
+| 2026-12-28 | M0.12, the in-game overlay: scope adds drawing inside games with opt-in, exclusions, anti-cheat protection and the backup, with per-game settings; Setup step 4, Games; backup answering with View; the settings ring knows the game in front; Games section, per-system steps, the anti-cheat dialog, backup order, in-game corner and size; game icons; eight components; 94 strings; backup-cue tokens; Linux udev rule and GNOME XWayland corner settled | The roadmap's design change after the in-game spikes M0.8 to M0.11 (Windows facts provisional until M0.9's royal-pc runs) | D042-D062 |

@@ -222,6 +222,28 @@
   --timing-ticker-fold: 6000ms;
   --timing-hold-to-confirm: 600ms;
 
+  /* backup-cue */
+  --backup-cue-needs-you-pulse: 400ms;
+  --backup-cue-needs-you-count: 1;
+  --backup-cue-needs-you-strength: 0.8;
+  --backup-cue-aim-tick-pulse: 20ms;
+  --backup-cue-aim-tick-count: 1;
+  --backup-cue-aim-tick-strength: 0.3;
+  --backup-cue-hold-pulse: 20ms;
+  --backup-cue-hold-interval: 150ms;
+  --backup-cue-hold-strength: 0.3;
+  --backup-cue-sent-pulse: 60ms;
+  --backup-cue-sent-gap: 80ms;
+  --backup-cue-sent-count: 2;
+  --backup-cue-sent-strength: 0.6;
+  --backup-cue-taken-back-pulse: 60ms;
+  --backup-cue-taken-back-count: 1;
+  --backup-cue-taken-back-strength: 0.6;
+  --backup-cue-not-sent-pulse: 40ms;
+  --backup-cue-not-sent-gap: 60ms;
+  --backup-cue-not-sent-count: 3;
+  --backup-cue-not-sent-strength: 0.6;
+
   /* focus */
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
