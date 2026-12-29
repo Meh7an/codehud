@@ -99,15 +99,23 @@ pub enum Event {
         pid: u32,
         /// Which game it is.
         game: GameIdentity,
-        /// Whether CodeHUD draws inside it.
+        /// Whether CodeHUD may draw inside it.
         policy: GamePolicy,
+        /// Whether CodeHUD draws inside it now; otherwise the backup answers.
+        #[serde(default)]
+        inside: bool,
     },
-    /// A running game's policy changed.
+    /// A running game's policy changed, or CodeHUD joined or left it. A policy that says
+    /// included while CodeHUD stays outside takes effect at the game's next start, and so does
+    /// one that says outside while CodeHUD stays inside.
     GamePolicyChanged {
         /// The game's process.
         pid: u32,
         /// The new policy.
         policy: GamePolicy,
+        /// Whether CodeHUD draws inside it now; otherwise the backup answers.
+        #[serde(default)]
+        inside: bool,
     },
     /// A game exited.
     GameEnded {
@@ -178,12 +186,14 @@ mod tests {
                 pid: 77,
                 game,
                 policy: GamePolicy::Included,
+                inside: false,
             },
             Event::GamePolicyChanged {
                 pid: 77,
                 policy: GamePolicy::Excluded {
                     by: ExcludedBy::User,
                 },
+                inside: true,
             },
             Event::GameEnded { pid: 77 },
         ];
@@ -191,5 +201,24 @@ mod tests {
         for event in &events {
             round_trip(event);
         }
+    }
+
+    #[test]
+    fn test_game_policy_changed_without_inside_reads_as_outside() {
+        let event: Event = serde_json::from_value(serde_json::json!({
+            "type": "game_policy_changed",
+            "pid": 77,
+            "policy": {"policy": "included"},
+        }))
+        .expect("parses");
+
+        assert_eq!(
+            event,
+            Event::GamePolicyChanged {
+                pid: 77,
+                policy: GamePolicy::Included,
+                inside: false,
+            }
+        );
     }
 }

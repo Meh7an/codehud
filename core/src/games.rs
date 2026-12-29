@@ -1,13 +1,32 @@
-//! The games list, kept in `games.toml`: every game CodeHUD has seen, the policy last decided for
-//! it, the user's include or exclude choice and the game's own settings.
+//! Games: the games list, kept in `games.toml` (every game CodeHUD has seen, the policy last
+//! decided for it, the user's include or exclude choice and the game's own settings); the stores'
+//! files and the not-a-game list that tell a game from other programs; the platform trait that
+//! detects games; the overlay policy; and the watcher and service that apply it to running games.
+
+mod detect;
+mod not_games;
+mod paths;
+mod policy;
+mod service;
+mod stores;
+mod watcher;
 
 use std::{fmt, path::PathBuf};
 
 use codehud_shared::{GameIdentity, GamePolicy, StoreRef};
 use serde::{Deserialize, Serialize};
+use toml::Table;
+
+pub use detect::{Capabilities, Detection, Exit, GameDetector, GraphicsSeen, ProcessStart};
+pub use not_games::{NotGame, NotGames};
+pub use paths::{PathRule, game_folder};
+pub use policy::{PolicyInput, game_policy};
+pub use service::GameService;
+pub use stores::{StoreEntry, StoreFolders, StoreIndex};
+pub use watcher::{GameAction, GameOutcome, GameWatcher, Recognized, RunningGame};
 
 use crate::{
-    config::{Document, is_default},
+    config::{Document, Migration, is_default},
     controls::PadBinding,
     settings::{Corner, HudSize, Settings},
 };
@@ -18,16 +37,22 @@ use crate::{
 pub enum GameKey {
     /// A store id, such as Steam app 1145360.
     Store(StoreRef),
-    /// The executable of a game no store installed.
+    /// The executable of a game no store installed, in the form [`PathRule::key`] gives, so on
+    /// Windows and macOS one game is one key whatever the letter case of its path.
     Executable(PathBuf),
 }
 
 impl GameKey {
-    /// The key of `identity`.
+    /// The key of `identity` under this system's [`PathRule`].
     pub fn of(identity: &GameIdentity) -> Self {
+        Self::with_rule(identity, PathRule::NATIVE)
+    }
+
+    /// The key of `identity` under `rule`.
+    pub fn with_rule(identity: &GameIdentity, rule: PathRule) -> Self {
         match &identity.store {
             Some(store) => Self::Store(store.clone()),
-            None => Self::Executable(identity.executable.clone()),
+            None => Self::Executable(rule.key(&identity.executable)),
         }
     }
 }
@@ -129,9 +154,34 @@ pub struct GameEntry {
     /// Its own settings.
     #[serde(default, skip_serializing_if = "is_default")]
     pub settings: GameSettings,
+    /// The game closed while CodeHUD was inside it, so CodeHUD stays outside it until the user
+    /// includes it again (schema 2).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub crashed: bool,
+    /// The anti-cheat products found when the game last ran (schema 2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anti_cheat: Vec<String>,
+    /// The anti-cheat products the user accepted in the warning when including the game; a
+    /// product found later brings the warning back (schema 2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anti_cheat_accepted: Vec<String>,
 }
 
 impl GameEntry {
+    /// A game seen for the first time at `last_seen`, with no choice, settings or marks.
+    pub fn new(identity: GameIdentity, policy: GamePolicy, last_seen: u64) -> Self {
+        Self {
+            choice: None,
+            last_seen,
+            identity,
+            policy,
+            settings: GameSettings::default(),
+            crashed: false,
+            anti_cheat: Vec::new(),
+            anti_cheat_accepted: Vec::new(),
+        }
+    }
+
     /// The game's key.
     pub fn key(&self) -> GameKey {
         GameKey::of(&self.identity)
@@ -192,7 +242,8 @@ impl GamesList {
 
 impl Document for GamesList {
     const FILE_NAME: &'static str = "games.toml";
-    const SCHEMA: u32 = 1;
+    const SCHEMA: u32 = 2;
+    const MIGRATIONS: &'static [Migration] = &[schema_2];
 
     fn validate(&self) -> Result<(), String> {
         for (index, entry) in self.games.iter().enumerate() {
@@ -205,9 +256,15 @@ impl Document for GamesList {
     }
 }
 
+/// Schema 2 added `crashed`, `anti_cheat` and `anti_cheat_accepted`, each optional, so a schema 1
+/// table needs no change.
+fn schema_2(_table: &mut Table) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, path::Path};
 
     use codehud_shared::{ExcludedBy, NotInjectableReason, Store};
 
@@ -238,6 +295,9 @@ mod tests {
                 quiet_mode: Some(false),
                 backup_kind: Some(BackupKind::Speech),
             },
+            crashed: false,
+            anti_cheat: Vec::new(),
+            anti_cheat_accepted: Vec::new(),
         }
     }
 
@@ -245,33 +305,37 @@ mod tests {
         let mut list = GamesList::default();
         list.insert(steam_game());
         list.insert(GameEntry {
-            choice: None,
-            last_seen: 1_797_000_000,
-            identity: GameIdentity {
-                executable: PathBuf::from("/Games/Rocket League/RocketLeague.exe"),
-                name: "Rocket League".to_owned(),
-                store: Some(StoreRef {
-                    store: Store::Epic,
-                    id: "Sugar".to_owned(),
-                }),
-            },
-            policy: GamePolicy::AntiCheat {
-                products: vec!["Easy Anti-Cheat".to_owned()],
-            },
-            settings: GameSettings::default(),
+            anti_cheat: vec!["Easy Anti-Cheat".to_owned()],
+            anti_cheat_accepted: vec!["Easy Anti-Cheat".to_owned()],
+            ..GameEntry::new(
+                GameIdentity {
+                    executable: PathBuf::from("/Games/Rocket League/RocketLeague.exe"),
+                    name: "Rocket League".to_owned(),
+                    store: Some(StoreRef {
+                        store: Store::Epic,
+                        id: "Sugar".to_owned(),
+                    }),
+                },
+                GamePolicy::AntiCheat {
+                    products: vec!["Easy Anti-Cheat".to_owned()],
+                },
+                1_797_000_000,
+            )
         });
         list.insert(GameEntry {
             choice: Some(Choice::Exclude),
-            last_seen: 1_796_000_000,
-            identity: GameIdentity {
-                executable: PathBuf::from("/Applications/Moonlight.app"),
-                name: "Moonlight".to_owned(),
-                store: None,
-            },
-            policy: GamePolicy::NotInjectable {
-                reason: NotInjectableReason::Hardened,
-            },
-            settings: GameSettings::default(),
+            crashed: true,
+            ..GameEntry::new(
+                GameIdentity {
+                    executable: PathBuf::from("/Applications/Moonlight.app"),
+                    name: "Moonlight".to_owned(),
+                    store: None,
+                },
+                GamePolicy::NotInjectable {
+                    reason: NotInjectableReason::Hardened,
+                },
+                1_796_000_000,
+            )
         });
         list
     }
@@ -289,9 +353,97 @@ mod tests {
             ..moved
         };
         assert_eq!(
-            GameKey::of(&path_only),
+            GameKey::with_rule(&path_only, PathRule::Exact),
             GameKey::Executable(PathBuf::from("/Other Library/Hades/Hades.app"))
         );
+    }
+
+    #[test]
+    fn test_game_key_folds_letter_case_where_the_system_ignores_it() {
+        let identity = |path: &str| GameIdentity {
+            executable: PathBuf::from(path),
+            name: "Super Hexagon".to_owned(),
+            store: None,
+        };
+        let mac = |path| GameKey::with_rule(&identity(path), PathRule::FoldCase);
+        let windows = |path| GameKey::with_rule(&identity(path), PathRule::Windows);
+        let linux = |path| GameKey::with_rule(&identity(path), PathRule::Exact);
+
+        assert_eq!(
+            mac("/Applications/Super Hexagon.app"),
+            mac("/applications/SUPER HEXAGON.app")
+        );
+        assert_eq!(
+            windows(r"C:\Games\Super Hexagon\superhexagon.exe"),
+            windows(r"\\?\c:/games/SUPER HEXAGON/SuperHexagon.EXE")
+        );
+        assert_eq!(
+            windows(r"\\?\UNC\nas\Games\hex.exe"),
+            windows(r"\\NAS\games\hex.exe")
+        );
+        assert_ne!(linux("/home/dev/Games/hex"), linux("/home/dev/games/hex"));
+        let mac_text = |path: &str| PathRule::FoldCase.key(Path::new(path)).into_os_string();
+        assert_ne!(mac_text("/Games/a\\b"), mac_text("/Games/a/b"));
+    }
+
+    #[test]
+    fn test_games_list_finds_a_game_whatever_case_its_path_was_written_in() {
+        let mut list = GamesList::default();
+        list.insert(GameEntry::new(
+            GameIdentity {
+                executable: PathBuf::from("/Games/Hex/Hex"),
+                name: "Hex".to_owned(),
+                store: None,
+            },
+            GamePolicy::Included,
+            1_798_000_000,
+        ));
+        let other_case = GameKey::of(&GameIdentity {
+            executable: PathBuf::from("/games/hex/HEX"),
+            name: "Hex".to_owned(),
+            store: None,
+        });
+
+        let found = list.get(&other_case).is_some();
+
+        assert_eq!(found, PathRule::NATIVE != PathRule::Exact);
+    }
+
+    #[test]
+    fn test_games_list_marks_are_absent_until_set() {
+        let text = toml::to_string(&GamesList {
+            games: vec![steam_game()],
+        })
+        .expect("serializes");
+
+        assert!(!text.contains("crashed"), "{text}");
+        assert!(!text.contains("anti_cheat"), "{text}");
+    }
+
+    #[test]
+    fn test_games_list_schema_1_file_migrates_to_schema_2() {
+        let dir = TempDir::new();
+        let body = toml::to_string(&GamesList {
+            games: vec![steam_game()],
+        })
+        .expect("serializes");
+        fs::write(
+            dir.path().join(GamesList::FILE_NAME),
+            format!("schema = 1\n\n{body}"),
+        )
+        .expect("writes");
+        let mut file = ConfigFile::<GamesList>::in_dir(dir.path());
+
+        let loaded = file.load().expect("loads");
+        file.save(&loaded.value).expect("saves");
+
+        assert_eq!(loaded.value.get(&steam_game().key()), Some(&steam_game()));
+        assert!(matches!(
+            loaded.notice,
+            Some(LoadNotice::Migrated { from: 1, .. })
+        ));
+        let text = fs::read_to_string(file.path()).expect("reads");
+        assert!(text.starts_with("schema = 2"), "{text}");
     }
 
     #[test]

@@ -2,12 +2,19 @@
 //! product, the file and folder names in a game's folder and the service and driver names that
 //! show it. Editing the file changes the list with no code change.
 
+use std::{collections::VecDeque, fs, path::Path};
+
 use serde::Deserialize;
 
 use crate::{Error, Result};
 
 const BUILTIN: &str = include_str!("../data/anti-cheat.toml");
 const SCHEMA: u32 = 1;
+/// How many folder levels of a game a search reads, the game's own folder first (M0.9's spike
+/// found Easy Anti-Cheat three levels down, in `Binaries\Win64\EasyAntiCheat`).
+const SEARCH_DEPTH: usize = 4;
+/// The most names one search reads, so a game folder that is far larger than a game stays cheap.
+const SEARCH_LIMIT: usize = 20_000;
 
 /// One anti-cheat product.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -92,6 +99,54 @@ impl AntiCheatList {
                 .any(|prefix| name.starts_with(prefix.as_str()))
         })
     }
+
+    /// The names of the products a game shows, in the list's order: by file and folder names in
+    /// `folder`, read breadth first a few levels down without following links, and by the
+    /// services and drivers the system ties to it. Folders that cannot be read are skipped.
+    pub fn find(&self, folder: Option<&Path>, services: &[String]) -> Vec<String> {
+        let mut found = vec![false; self.products.len()];
+        let mut mark = |product: &Product| {
+            if let Some(index) = self.products.iter().position(|known| known == product) {
+                found[index] = true;
+            }
+        };
+        for service in services {
+            if let Some(product) = self.product_for_service(service) {
+                mark(product);
+            }
+        }
+        if let Some(folder) = folder {
+            let mut queue = VecDeque::from([(folder.to_path_buf(), 0)]);
+            let mut read = 0;
+            while let Some((dir, depth)) = queue.pop_front() {
+                let Ok(entries) = fs::read_dir(&dir) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    read += 1;
+                    if read > SEARCH_LIMIT {
+                        queue.clear();
+                        break;
+                    }
+                    if let Some(product) =
+                        self.product_for_file(&entry.file_name().to_string_lossy())
+                    {
+                        mark(product);
+                    }
+                    if depth + 1 < SEARCH_DEPTH && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    {
+                        queue.push_back((entry.path(), depth + 1));
+                    }
+                }
+            }
+        }
+        self.products
+            .iter()
+            .zip(found)
+            .filter(|(_, found)| *found)
+            .map(|(product, _)| product.name.clone())
+            .collect()
+    }
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -140,6 +195,7 @@ fn check(products: &[Product]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
     fn builtin() -> AntiCheatList {
         AntiCheatList::builtin().unwrap_or_else(|error| panic!("{error}"))
@@ -158,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn test_builtin_list_has_m0_9_products_with_sources() {
+    fn test_builtin_list_has_every_product_with_a_checked_source() {
         let list = builtin();
         let names: Vec<&str> = list
             .products()
@@ -179,12 +235,18 @@ mod tests {
                 "FACEIT",
                 "Riot Vanguard",
                 "ESEA",
+                "Anti-Cheat Expert",
+                "Ricochet",
+                "NetEase Anti-Cheat",
+                "EQU8",
+                "Denuvo Anti-Cheat",
+                "BlackCipher",
             ]
         );
         assert!(
             list.products()
                 .iter()
-                .all(|product| product.source.contains("M0.9"))
+                .all(|product| product.source.starts_with("checked 2026-12-29"))
         );
     }
 
@@ -207,10 +269,37 @@ mod tests {
         assert_eq!(service_product("BEDaisy").as_deref(), Some("BattlEye"));
         assert_eq!(service_product("vgk").as_deref(), Some("Riot Vanguard"));
         assert_eq!(
+            service_product("atvi-randgrid_sr").as_deref(),
+            Some("Ricochet")
+        );
+        assert_eq!(
+            service_product("Denuvo Anti-Cheat Update Service").as_deref(),
+            Some("Denuvo Anti-Cheat")
+        );
+        assert_eq!(
             service_product("EasyAntiCheat_EOS").as_deref(),
             Some("Easy Anti-Cheat")
         );
         assert_eq!(service_product("Dhcp"), None);
+    }
+
+    #[test]
+    fn test_find_reads_the_game_folder_a_few_levels_down_and_the_services() {
+        let dir = TempDir::new();
+        let engine = dir.path().join("Binaries").join("Win64");
+        fs::create_dir_all(engine.join("EasyAntiCheat")).expect("creates");
+        let too_deep = dir.path().join("a").join("b").join("c").join("d");
+        fs::create_dir_all(&too_deep).expect("creates");
+        fs::write(too_deep.join("BEClient_x64.dll"), "").expect("writes");
+        let list = builtin();
+
+        let in_folder = list.find(Some(dir.path()), &[]);
+        let with_driver = list.find(Some(dir.path()), &["vgk".to_owned()]);
+
+        assert_eq!(in_folder, ["Easy Anti-Cheat"]);
+        assert_eq!(with_driver, ["Easy Anti-Cheat", "Riot Vanguard"]);
+        assert!(list.find(None, &[]).is_empty());
+        assert!(list.find(Some(&dir.path().join("missing")), &[]).is_empty());
     }
 
     #[test]

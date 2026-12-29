@@ -1,0 +1,344 @@
+# CodeHUD's built-in list of programs that are never games, built into codehud-core
+# (src/games/not_games.rs). CodeHUD never treats these as games, even inside a store's game
+# folder (AC-03, AC-04). Each program: `name` says what it is; `files` are executable names,
+# lowercase and without `.exe`, matched whole in any case with or without `.exe`; `steam_apps`
+# are Steam app ids of tools Steam installs beside games; `source` says where the entry comes
+# from. Change the list here; no code change is needed.
+#
+# Sources were checked on 2026-12-29 (M2.5; notes in the side-session folder,
+# m2.5-lists-research.md). MangoHud's list is
+# https://github.com/flightlessmango/MangoHud/blob/master/src/blacklist.cpp and OBS's lists are
+# https://github.com/obsproject/obs-studio/blob/master/plugins/win-capture/game-capture.c and
+# libobs/util/windows/window-helpers.c in the same repository. Steam tools that hold a
+# `toolmanifest.vdf` (Proton, the Steam Linux Runtimes) are skipped by that file as well.
+# Wine's own loaders (wine, wine64, wine64-preloader) are never listed: every Proton game runs
+# inside them, so detectors report the Windows program's own executable instead.
+
+schema = 1
+
+[[program]]
+name = "CodeHUD"
+files = ["codehud", "codehud-hook", "codehud-launch"]
+source = "CodeHUD's own programs (AC-04)"
+
+[[program]]
+name = "Steam client"
+files = [
+    "steam",
+    "steamwebhelper",
+    "steamservice",
+    "gameoverlayui",
+    "steamerrorreporter",
+    "steamerrorreporter64",
+    "streaming_client",
+    "steam_osx",
+    "ipcserver",
+    "steam helper",
+    "reaper",
+    "steam-launch-wrapper",
+    "fossilize_replay",
+    "gldriverquery",
+    "vulkandriverquery",
+]
+source = """checked 2026-12-29: steam, steamwebhelper, gldriverquery and vulkandriverquery in \
+MangoHud's list and steam in OBS's; reaper at \
+https://www.github.com/sonic2kk/steamtinkerlaunch/wiki/Steam-Reaper; SteamService.exe, \
+gameoverlayui.exe, the error reporters, streaming_client.exe, steam_osx, IPCServer, Steam \
+Helper, steam-launch-wrapper and fossilize_replay in excerpts only. Proton's script notes one \
+real game whose executable is steam.exe; it would be taken for Steam's."""
+
+[[program]]
+name = "Steam Linux Runtime"
+files = [
+    "_v2-entry-point",
+    "pressure-vessel-wrap",
+    "pressure-vessel-adverb",
+    "pressure-vessel-launch",
+    "pressure-vessel-launcher",
+    "steam-runtime-launcher-service",
+    "steam-runtime-launcher-interface-0",
+    "srt-bwrap",
+    "x86_64-linux-gnu-capsule-capture-libs",
+    "i386-linux-gnu-capsule-capture-libs",
+    "x86_64-linux-gnu-inspect-library",
+    "i386-linux-gnu-inspect-library",
+    "x86_64-linux-gnu-detect-platform",
+    "i386-linux-gnu-detect-platform",
+    "gamescope",
+]
+source = """checked 2026-12-29: a pressure-vessel log at \
+https://gist.github.com/K1ngfish3r/5efa5913e0cb1d365b303e48d69a9e8e; adverb, launch, \
+launcher and launcher-service in excerpts of Valve's steam-runtime-tools man pages; gamescope \
+in MangoHud's list."""
+
+[[program]]
+name = "Steam tools"
+steam_apps = [
+    "228980",
+    "1007",
+    "1070560",
+    "1391110",
+    "1628350",
+    "4183110",
+    "1493710",
+    "2180100",
+    "3658110",
+    "1245040",
+    "1113280",
+    "250820",
+    "1161040",
+    "2805730",
+    "2348590",
+    "1887720",
+]
+source = """checked 2026-12-29 through https://api.steamcmd.net/v1/info/<id>, a third-party copy \
+of Steam's app info (SteamDB refused): Steamworks Common Redistributables 228980, Steamworks \
+SDK Redist 1007, Steam Linux Runtime 1.0 1070560, 2.0 1391110, 3.0 1628350 and 4.0 4183110, \
+Proton Experimental 1493710, Proton Hotfix 2180100, Proton 10.0 3658110, 5.0 1245040 and 4.11 \
+1113280, SteamVR 250820; in excerpts only: Proton BattlEye Runtime 1161040, Proton 9.0 2805730, \
+8.0 2348590 and 7.0 1887720."""
+
+[[program]]
+name = "Epic Games Launcher"
+files = [
+    "epicgameslauncher",
+    "epicwebhelper",
+    "eosoverlayrenderer-win64-shipping",
+    "eosoverlayrenderer-win32-shipping",
+    "epiconlineservicesuserhelper",
+    "epiconlineserviceshost",
+    "epiconlineservicesinstallhelper",
+]
+source = """checked 2026-12-29: EpicGamesLauncher.exe and EpicWebHelper.exe in MangoHud's list; \
+the EOS overlay renderers and the Epic Online Services helpers in excerpts only."""
+
+[[program]]
+name = "GOG Galaxy"
+files = [
+    "galaxyclient",
+    "galaxyclient helper",
+    "galaxycommunication",
+    "gog galaxy notifications renderer",
+]
+source = """checked 2026-12-29: GalaxyClient.exe in MangoHud's and OBS's lists; the helper, \
+GalaxyCommunication.exe and the notifications renderer in excerpts only."""
+
+[[program]]
+name = "EA app"
+files = [
+    "eadesktop",
+    "eacefsubprocess",
+    "ealauncher",
+    "ealaunchhelper",
+    "origin",
+    "originthinsetupinternal",
+    "igoproxy",
+    "igoproxy64",
+    "eabackgroundservice",
+    "ealocalhostsvc",
+    "eaappinstaller",
+]
+source = """checked 2026-12-29: the EA app's and Origin's programs in MangoHud's list and origin \
+in OBS's; EABackgroundService.exe and EALocalHostSvc.exe in excerpts only; EAappInstaller.exe in \
+SteamDB's launcher rules."""
+
+[[program]]
+name = "Ubisoft Connect"
+files = [
+    "uplaywebcore",
+    "ubisoftconnect",
+    "upc",
+    "ubisoftgamelauncher",
+    "ubisoftconnectinstaller",
+    "uplayinstaller",
+]
+source = """checked 2026-12-29: UplayWebCore.exe in MangoHud's list and uplay in OBS's; \
+UbisoftConnect.exe, upc.exe and UbisoftGameLauncher.exe in excerpts only; the installers in \
+SteamDB's launcher rules."""
+
+[[program]]
+name = "Battle.net"
+files = ["battle.net", "agenthelper", "battle.net helper"]
+source = """checked 2026-12-29: Battle.net.exe in MangoHud's and OBS's lists; AgentHelper.exe and \
+the helper in excerpts only. Agent.exe is left out as too generic."""
+
+[[program]]
+name = "Rockstar Games Launcher"
+files = [
+    "launcher",
+    "launcherpatcher",
+    "rockstarservice",
+    "socialclubhelper",
+    "rockstar-games-launcher",
+]
+source = """checked 2026-12-29: SocialClubHelper.exe and Paradox's Launcher in MangoHud's list; \
+Launcher.exe, LauncherPatcher.exe and RockstarService.exe in excerpts of Rockstar support; the \
+installer in SteamDB's launcher rules. launcher is generic: a game whose own executable is \
+Launcher would be taken for a launcher and answered from outside."""
+
+[[program]]
+name = "Xbox app"
+files = [
+    "xboxpcapp",
+    "xboxpcappce",
+    "gamingservices",
+    "gamingservicesnet",
+    "gamelaunchhelper",
+    "gamebar",
+]
+source = """checked 2026-12-29: gamelaunchhelper.exe (it starts the real game) in a Dell community \
+thread; gamebar.exe in OBS's list; the Xbox app and Gaming Services in excerpts only."""
+
+[[program]]
+name = "Other game launchers"
+files = [
+    "amazon games ui",
+    "bethesdanetlauncher",
+    "leagueclient",
+    "leagueclientuxrender",
+    "rsi launcher",
+    "starcitizen_launcher",
+    "redlauncher",
+    "redprelauncher",
+    "ffxivlauncher",
+    "ffxivlauncher64",
+    "marvelrivals_launcher",
+    "casper_launcher",
+    "cypresslauncher",
+    "gardengate_launcher",
+    "kanvaslauncher",
+    "lanslayer_launcher",
+    "marnelauncher",
+    "plutonium",
+    "plutonium-launcher-win32",
+    "insurgencyeac",
+    "frostymodmanager",
+    "dowser",
+    "gaijin_downloader",
+    "nxsteam",
+    "wgcs_api",
+    "marblestation",
+]
+source = """checked 2026-12-29: MangoHud's list, and SteamDB's launcher rules for dowser.exe, \
+gaijin_downloader.exe, nxsteam.exe, wgcs_api.exe and MarbleStation.exe."""
+
+[[program]]
+name = "Wine and Proton helpers"
+files = [
+    "services",
+    "winedevice",
+    "plugplay",
+    "rpcss",
+    "svchost",
+    "wineboot",
+    "winemenubuilder",
+    "conhost",
+    "lsass",
+    "spoolsv",
+    "dllhost",
+    "rundll32",
+    "start",
+    "msiexec",
+    "regsvr32",
+    "winecfg",
+    "wineconsole",
+    "winedbg",
+    "winebrowser",
+    "uninstaller",
+    "notepad",
+    "mshta",
+    "powershell",
+    "xalia",
+    "wineserver",
+]
+source = """checked 2026-12-29: Wine's built-in programs at \
+https://github.com/wine-mirror/wine/tree/master/programs; wineserver, Proton's own steam.exe \
+and xalia.exe in Proton's script \
+(https://raw.githubusercontent.com/ValveSoftware/Proton/proton_10.0/proton) and at \
+https://github.com/madewokherd/xalia; the M0.10 spike's helper list (WINE-09). start is \
+generic: a game whose own executable is start would be taken for Wine's."""
+
+[[program]]
+name = "Windows shell and tools"
+files = [
+    "explorer",
+    "cmd",
+    "taskmgr",
+    "iexplore",
+    "devenv",
+    "skype",
+    "systemsettings",
+    "applicationframehost",
+    "shellexperiencehost",
+    "startmenuexperiencehost",
+    "peopleexperiencehost",
+    "searchapp",
+    "searchui",
+    "lockapp",
+    "cortana",
+    "microsoft.notes",
+    "video.ui",
+    "winstore.app",
+    "tabtip",
+    "textinputhost",
+    "osk",
+]
+source = """checked 2026-12-29: OBS's lists, and explorer, iexplore and tabtip in MangoHud's; \
+osk.exe in an excerpt of Microsoft support. Wine runs explorer, cmd, taskmgr and iexplore as \
+built-in programs too."""
+
+[[program]]
+name = "Browsers, chat and streaming"
+files = ["chrome", "firefox", "msedgewebview2", "discord", "obs64"]
+source = """checked 2026-12-29: chrome, firefox and discord in OBS's lists; msedgewebview2.exe at \
+https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/end-user-faq (launchers embed \
+it); obs64.exe in excerpts only."""
+
+[[program]]
+name = "VR runtimes"
+files = [
+    "vrcompositor",
+    "vrserver",
+    "vrmonitor",
+    "vrwebhelper",
+    "monado-service",
+    "ovrservicelauncher",
+    "ovrserver_x64",
+    "oculusclient",
+    "metaquestlink",
+    "oculusdash",
+]
+source = """checked 2026-12-29: vrcompositor and monado-service in MangoHud's list; vrserver, \
+vrmonitor, vrwebhelper and the Meta and Oculus programs in excerpts only."""
+
+[[program]]
+name = "Crash reporters"
+files = ["unitycrashhandler64", "unitycrashhandler32", "crashreportclient"]
+source = """checked 2026-12-29: UnityCrashHandler64.exe and UnityCrashHandler32.exe in Playnite's \
+scan exclusions (https://github.com/JosefNemec/Playnite/pull/2920/files); Unreal's \
+CrashReportClient.exe in an excerpt of an Epic staff answer."""
+
+[[program]]
+name = "Redistributable installers"
+files = ["ueprereqsetup_x64", "ue4prereqsetup_x64", "dxsetup", "vc_redist.x64", "vc_redist.x86"]
+source = """checked 2026-12-29: DXSETUP.exe at https://partner.steamgames.com/doc/sdk/installscripts \
+and in Playnite's exclusions with vc_redist.x64 and vc_redist.x86; the Unreal prerequisites in \
+excerpts of Unreal forums."""
+
+[[program]]
+name = "Anti-cheat launchers and services"
+files = [
+    "start_protected_game",
+    "easyanticheat_launcher",
+    "easyanticheat_eos_setup",
+    "easyanticheat_setup",
+    "eaanticheat.gameservicelauncher",
+    "eaanticheat.gameservice",
+    "eaanticheat.installer",
+    "beservice",
+    "beservice_x64",
+]
+source = """checked 2026-12-29: start_protected_game.exe starts the real game \
+(https://helldivers.wiki.gg/wiki/Easy_Anticheat_Troubleshooting); BEService at \
+https://www.battleye.com/support/faq/; the others as in anti-cheat.toml. BattlEye's own \
+launcher is often named <game>_BE.exe, which a whole-name list cannot match."""

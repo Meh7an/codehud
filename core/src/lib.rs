@@ -1,8 +1,9 @@
 //! CodeHUD's core logic: sessions, answers, input and game policy, with no UI code; the engine
 //! that serves `codehud-hook` and the `codehud claude` relays, sends answers once their undo
 //! window has passed and streams sessions to the interface; bringing a chat's terminal forward;
-//! the installer that connects it to Claude Code; and the files it reads: the settings, the games
-//! list and the built-in anti-cheat list.
+//! the installer that connects it to Claude Code; game detection behind a platform trait, with
+//! the overlay policy applied to every running game; and the files it reads: the settings, the
+//! games list, the stores' files and the built-in anti-cheat and not-a-game lists.
 
 mod agents;
 mod answers;
@@ -35,7 +36,12 @@ pub use engine::{
 };
 pub use error::{Error, Result};
 pub use finder::{ClaudeCode, Finder, SHELL_TIMEOUT, VERSION_TIMEOUT};
-pub use games::{BackupKind, Choice, GameEntry, GameKey, GameSettings, GamesList};
+pub use games::{
+    BackupKind, Capabilities, Choice, Detection, Exit, GameAction, GameDetector, GameEntry,
+    GameKey, GameOutcome, GameService, GameSettings, GameWatcher, GamesList, GraphicsSeen, NotGame,
+    NotGames, PathRule, PolicyInput, ProcessStart, Recognized, RunningGame, StoreEntry,
+    StoreFolders, StoreIndex, game_folder, game_policy,
+};
 pub use input::{
     Bindings, ControllerFamily, Depth, DeviceId, FAN_CAPACITY, GlyphSet, InputConfig, InputEvent,
     InputModel, Intent, KeyInput, RING_CAPACITY, ReportReader, Ring, RingItem, Slot, StickPosition,

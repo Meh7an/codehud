@@ -43,6 +43,24 @@ pub enum Error {
         /// What is wrong with it.
         reason: String,
     },
+    /// The built-in list of programs that are never games is not valid.
+    #[error("the not-a-game list is not valid: {reason}")]
+    NotGamesList {
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The games list has no such game.
+    #[error("the games list has no game {key}")]
+    UnknownGame {
+        /// The game's key, as `steam:1145360` or its executable.
+        key: String,
+    },
+    /// The game uses anti-cheat the user has not accepted in the warning, so it stays outside.
+    #[error("the warning for {} was not accepted", .products.join(", "))]
+    AntiCheatNotAccepted {
+        /// The products not accepted.
+        products: Vec<String>,
+    },
     /// Claude Code's output is not the JSON it should be.
     #[error(transparent)]
     Json(#[from] serde_json::Error),

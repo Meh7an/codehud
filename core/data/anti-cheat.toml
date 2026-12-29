@@ -3,6 +3,12 @@
 # and folder names in a game's folder, lowercase, matched whole; `services` are service and
 # kernel driver names, lowercase, matched as prefixes; `source` says where the entry comes from;
 # `seen` lists games it was found in. Change the list here; no code change is needed.
+#
+# Sources were checked on 2026-12-29 (M2.5; notes in the side-session folder,
+# m2.5-lists-research.md). "excerpt" means the name was seen only in a search result of that
+# page; "unconfirmed" names are kept because they are harmless, with what was found instead.
+# SteamDB's rules are https://github.com/SteamDatabase/FileDetectionRuleSets/blob/main/rules.ini,
+# regexes SteamDB runs over the files of Steam game depots.
 
 schema = 1
 
@@ -13,10 +19,19 @@ files = [
     "easyanticheat_eos",
     "easyanticheat_launcher.exe",
     "easyanticheat_eos_setup.exe",
+    "easyanticheat_setup.exe",
+    "easyanticheat_x64.dll",
+    "easyanticheat.dll",
     "start_protected_game.exe",
 ]
 services = ["easyanticheat"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+source = """checked 2026-12-29: the EasyAntiCheat folder, start_protected_game.exe and \
+EasyAntiCheat(_EOS)_Setup.exe at https://helldivers.wiki.gg/wiki/Easy_Anticheat_Troubleshooting \
+and https://malwaretips.com/blogs/uninstall-easy-anti-cheat/; EasyAntiCheat_x64.dll at \
+https://partner.steamgames.com/doc/steamdeck/proton; SteamDB's rules for the setup files and \
+both DLLs; services EasyAntiCheat and EasyAntiCheat_EOS at malwaretips; \
+easyanticheat_launcher.exe only in an EA forum excerpt; easyanticheat_eos unconfirmed in a game \
+folder (it is seen in Program Files). No Epic page could be read."""
 seen = [
     'Rocket League: Binaries\Win64\EasyAntiCheat (royal-pc, M0.9)',
     "MARVEL Tokon (royal-pc, M0.9)",
@@ -27,50 +42,128 @@ seen = [
 name = "BattlEye"
 files = ["battleye", "beservice.exe", "beservice_x64.exe", "beclient.dll", "beclient_x64.dll"]
 services = ["beservice", "bedaisy"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+source = """checked 2026-12-29: the BattlEye folder, BEService(_x64).exe, service BEService and \
+driver file BEDaisy.sys at https://www.battleye.com/support/faq/; SteamDB's rule for \
+BEService; BEClient.dll in a DayZ Steam discussion; beclient_x64.dll only on a third-party \
+page; the service name bedaisy is inferred from the driver file."""
 seen = ["GTA V Enhanced (royal-pc, M0.9; the matching file was not recorded)"]
 
 [[product]]
 name = "EA AntiCheat"
-files = ["eaanticheat.gameservicelauncher.exe", "eaanticheat.installer.exe"]
+files = [
+    "eaanticheat",
+    "eaanticheat.gameservicelauncher.exe",
+    "eaanticheat.gameservice.exe",
+    "eaanticheat.installer.exe",
+]
 services = ["eaanticheat"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+source = """checked 2026-12-29: the EAAntiCheat folder, EAAntiCheat.Installer.exe, \
+eaanticheat.gameservice.exe and service EAAntiCheatService in a Battlefield 6 Steam discussion \
+(https://steamcommunity.com/app/2807960/discussions/0/591784958347971269/); SteamDB's rule for \
+the installer; EAAntiCheat.GameServiceLauncher.exe in an excerpt of \
+https://help.ea.com/help/pc/ea-anticheat/."""
 
 [[product]]
 name = "nProtect GameGuard"
-files = ["gameguard", "gamemon.des", "gamemon64.des", "npggnt.des"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+files = ["gameguard", "gameguard.des", "gamemon.des", "gamemon64.des", "npggnt.des"]
+services = ["npggsvc"]
+source = """checked 2026-12-29: the GameGuard folder and GameGuard.des in a HELLDIVERS 2 Steam \
+discussion (https://steamcommunity.com/app/553850/discussions/2/4206994256767626107); \
+SteamDB's rule for gameguard.des; GameMon.des, npggNT.des and service npggsvc in excerpts \
+only; gamemon64.des unconfirmed; the current driver name was not found."""
 
 [[product]]
 name = "XIGNCODE3"
 files = ["xigncode", "x3.xem"]
 services = ["xhunter"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+source = """checked 2026-12-29: the xigncode folder and service xHunter1 in an Aion Steam \
+discussion (https://steamcommunity.com/app/2591210/discussions/0/4143942846477462705); driver \
+xhunter1.sys at https://blacksnufkin.github.io/posts/AntiCheat-LPE-CVE-2026-3609/, which says \
+the service name can differ per host; SteamDB matches any .xem file, which a whole-name list \
+cannot; x3.xem only in a 2011 forum excerpt."""
 
 [[product]]
 name = "mhyprot"
-files = ["mhyprot2.sys", "mhyprot3.sys"]
-services = ["mhyprot"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+files = ["mhyprot2.sys", "mhyprot3.sys", "mhypbase.dll"]
+services = ["mhyprot", "hoyoprotect"]
+source = """checked 2026-12-29: service mhyprot2 at \
+https://www.trendaisecurity.com/en-us/resources-insights/trendai-security-blog/ransomware-actor-abuses-genshin-impact-anti-cheat-driver-to-kill-antivirus; \
+newer HoYoverse games use service HoYoProtect (driver HoYoKProtect.sys) per \
+https://github.com/yaagl/yet-another-anime-game-launcher/issues/508; mhypbase.dll in a game \
+folder at https://discuss.cachyos.org/t/zzz-on-steam-via-proton-crashes-after-start-hoyoprotect-wdfldr-errors/36365; \
+mhyprot3 unconfirmed."""
 
 [[product]]
 name = "PunkBuster"
-files = ["pnkbstra.exe", "pnkbstrb.exe"]
+files = ["punkbuster", "pnkbstra.exe", "pnkbstrb.exe", "pbsvc.exe"]
 services = ["pnkbstr"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+source = """checked 2026-12-29: SteamDB's rules for the Punkbuster folder, PnkBstrA.exe and \
+pbsvc.exe; services PnkBstrA and PnkBstrB and driver PnkBstrK in excerpts of EA's PunkBuster \
+troubleshooting and How-To Geek; the pb folder others name is left out as too generic."""
 
 [[product]]
 name = "FACEIT"
 files = ["faceit"]
 services = ["faceit"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+source = """checked 2026-12-29: driver FACEIT_AC.sys and the install folder C:\\Program \
+Files\\FACEIT AC at https://malwaretips.com/blogs/uninstall-faceit-anti-cheat/; service \
+FACEITService in an excerpt of FACEIT support. FACEIT installs nothing in a game's folder, \
+and its service runs for FACEIT matches, not for one game."""
 
 [[product]]
 name = "Riot Vanguard"
 services = ["vgk", "vgc"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+source = """checked 2026-12-29: services vgc and vgk at \
+https://support.riotgames.com/ko-kr/league-of-legends/performance/uninstalling-and-disabling-riot-vanguard. \
+Riot games come from the Riot Client, never a Steam or Epic folder."""
 
 [[product]]
 name = "ESEA"
 services = ["eseadriver"]
-source = "M0.9 spike detector; not yet checked against a vendor source"
+source = """checked 2026-12-29: only the driver file ESEADriver2.sys on a third-party page; no \
+service name found; ESEA is being wound down (FACEIT support's ESEA Legacy section) and its \
+client never sits in a game's folder. Kept as harmless."""
+
+[[product]]
+name = "Anti-Cheat Expert"
+files = ["anticheatexpert", "aceantibotclient"]
+services = ["ace-base", "ace-game", "anticheatexpert"]
+source = """checked 2026-12-29: Tencent's anti-cheat; SteamDB's rules for the AntiCheatExpert \
+and AceAntibotClient folders; driver ACE-BASE.sys and the AntiCheatExpert services at \
+https://malwaretips.com/blogs/uninstall-anti-cheat-expert/; games at \
+https://en.wikipedia.org/wiki/Anti-Cheat_Expert."""
+
+[[product]]
+name = "Ricochet"
+files = ["randgrid.sys"]
+services = ["atvi-randgrid"]
+source = """checked 2026-12-29: Activision's anti-cheat; SteamDB's rule for Randgrid.sys; \
+services atvi-randgrid_sr and atvi-randgrid_msstore at \
+https://timesaver.gg/blog/cod-atvi-randgrid-sr-failed-to-start-service-1060-fix; Activision \
+names no files."""
+
+[[product]]
+name = "NetEase Anti-Cheat"
+files = ["neacsafe64.sys", "neacsafe64_ex.sys", "nep2.dll"]
+source = """checked 2026-12-29: SteamDB's rules for NeacSafe64(_ex).sys and NetEase Yidun's \
+NEP2.dll; no service name confirmed."""
+
+[[product]]
+name = "EQU8"
+files = ["equ8_conf.json"]
+source = """checked 2026-12-29: SteamDB's rule for equ8_conf.json; its driver is numbered per \
+version (EQU8_HELPER_<n>.sys) and no service name was confirmed."""
+
+[[product]]
+name = "Denuvo Anti-Cheat"
+files = ["denuvoac"]
+services = ["denuvo anti-cheat"]
+source = """checked 2026-12-29: services Denuvo Anti-Cheat and Denuvo Anti-Cheat Update Service \
+in excerpts of advanceduninstaller.com; the DenuvoAC folder only in one Sniper Elite \
+Resistance Steam discussion excerpt; Irdeto names no files."""
+
+[[product]]
+name = "BlackCipher"
+files = ["blackcall.aes", "blackcall64.aes", "blackcat64.sys"]
+source = """checked 2026-12-29: Nexon's anti-cheat; SteamDB's rules for BlackCall(64).aes and \
+BlackCat64.sys only; no service name confirmed."""
