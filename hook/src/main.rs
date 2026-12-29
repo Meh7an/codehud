@@ -3,6 +3,9 @@
 //! and prints it. Whatever goes wrong, it exits 0 with nothing printed, so Claude Code carries on
 //! as if CodeHUD were not there.
 //!
+//! A chat started by `codehud claude` has the relay's process id in `CODEHUD_RELAY`, which the
+//! hook passes on with each event so the app knows the chat can take free text and Esc.
+//!
 //! `--socket <path>` and `--wait-ms <n>` point it at another socket and wait, for tests.
 
 use std::{
@@ -76,6 +79,13 @@ fn is_blocking(input: &HookInput) -> bool {
     matches!(input.event, HookEvent::PermissionRequest { .. })
 }
 
+/// The relay's process id from the value of [`codehud_shared::RELAY_ENV`]; none when unset or
+/// not a number.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn relay_from(value: Option<OsString>) -> Option<u32> {
+    value?.to_str()?.trim().parse().ok()
+}
+
 /// Sends the event to the app and waits for its reply: a blocking event's answer, or for any
 /// other event the word that it was applied, so the next event cannot overtake it.
 #[cfg(unix)]
@@ -85,7 +95,7 @@ fn forward(
     blocking: bool,
 ) -> anyhow::Result<Option<HookOutput>> {
     use codehud_shared::{
-        Message,
+        Message, RELAY_ENV,
         transport::{Connection, Transport, unix::UnixTransport},
     };
 
@@ -101,6 +111,7 @@ fn forward(
     stream.send(&Message::HookEvent {
         input: Box::new(input),
         wait_ms,
+        relay: relay_from(env::var_os(RELAY_ENV)),
     })?;
     let wait = if blocking { options.wait } else { SEND_TIMEOUT };
     Connection::set_read_timeout(&stream, Some(wait))?;
@@ -204,6 +215,14 @@ mod tests {
     fn test_read_input_refuses_malformed_json() {
         assert!(read_input(&b"{oops"[..]).is_err());
         assert!(read_input(&b""[..]).is_err());
+    }
+
+    #[test]
+    fn test_relay_from_reads_a_pid_and_ignores_anything_else() {
+        assert_eq!(relay_from(Some(OsString::from("4242"))), Some(4242));
+        assert_eq!(relay_from(Some(OsString::from("abc"))), None);
+        assert_eq!(relay_from(Some(OsString::from(""))), None);
+        assert_eq!(relay_from(None), None);
     }
 
     #[test]

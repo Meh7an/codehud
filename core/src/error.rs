@@ -1,6 +1,9 @@
 use std::{io, path::PathBuf};
 
-use crate::installer::{Block, Malformed};
+use crate::{
+    answers::AnswerProblem,
+    installer::{Block, Malformed},
+};
 
 /// Errors returned by `codehud-core`.
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +69,30 @@ pub enum Error {
         /// The question's id.
         question: u64,
     },
+    /// The answer does not fit the question or the chat, so nothing was sent.
+    #[error("the answer cannot be sent: {problem}")]
+    Unanswerable {
+        /// What keeps it from being sent.
+        problem: AnswerProblem,
+    },
+    /// The answer already went, so Undo cannot take it back.
+    #[error("answer {answer} already went")]
+    UndoTooLate {
+        /// The answer's id.
+        answer: u64,
+    },
+    /// No answer has this id.
+    #[error("no answer {answer}")]
+    UnknownAnswer {
+        /// The answer's id.
+        answer: u64,
+    },
+    /// No app runs the chat's Claude Code, so there is no terminal to bring forward.
+    #[error("no terminal app runs this chat")]
+    TerminalNotFound,
+    /// This system cannot bring a chat's terminal forward yet.
+    #[error("bringing a terminal forward is not available on this system yet")]
+    TerminalUnavailable,
     /// Claude Code's settings file changed after the change was worked out, so nothing was
     /// written; work it out again and show the new one.
     #[error("{} changed after the change was shown, so nothing was written", .path.display())]

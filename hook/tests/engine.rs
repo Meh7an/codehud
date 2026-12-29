@@ -1,6 +1,7 @@
 //! `codehud-hook` and the core's engine over a real app socket: events reach the engine, answers
-//! reach the hook's stdout, and a hook that waits is released by a timeout or by its question
-//! being settled elsewhere.
+//! reach the hook's stdout after their undo window, and a hook that waits is released by a
+//! timeout or by its question being settled elsewhere. A fake relay stands in for
+//! `codehud claude`: replies and Esc go to it, and its refusals come back as answer events.
 
 #![cfg(unix)]
 
@@ -14,9 +15,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use codehud_core::{Engine, EngineConfig, Error, Subscription};
+use codehud_core::{AnswerProblem, Engine, EngineConfig, Error, Subscription};
 use codehud_shared::{
-    ConnectionStatus, ErrorCode, Event, HookOutput, Message, QuestionId, QuestionKind,
+    Answer, AnswerFailure, AnswerId, AnswerStatus, ConnectionStatus, ErrorCode, Event, HookOutput,
+    Message, QuestionId, QuestionKind, RELAY_ENV, RelayOutcome, RelayRefusal, SessionId,
     SessionState, decode_body, encode_frame, frame_len,
 };
 use serde_json::{Value, json};
@@ -39,6 +41,8 @@ fn config(temp: &TempRoot, claude: PathBuf, poll_every: Duration) -> EngineConfi
         pid_check_every: HOUR,
         gone_after: Duration::from_secs(10),
         command_timeout: Duration::from_secs(10),
+        undo_window: Duration::from_millis(200),
+        relay_timeout: Duration::from_secs(10),
     }
 }
 
@@ -51,17 +55,26 @@ async fn start_engine(temp: &TempRoot) -> Engine {
 }
 
 fn spawn_hook(temp: &TempRoot, wait_ms: u64) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_codehud-hook"))
+    spawn_hook_in(temp, wait_ms, None)
+}
+
+/// The hook as Claude Code runs it, inside the relay `relay` when one is given.
+fn spawn_hook_in(temp: &TempRoot, wait_ms: u64, relay: Option<u32>) -> Child {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codehud-hook"));
+    command
         .arg("--socket")
         .arg(temp.socket())
         .arg("--wait-ms")
         .arg(wait_ms.to_string())
+        .env_remove(RELAY_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("codehud-hook starts")
+        .kill_on_drop(true);
+    if let Some(relay) = relay {
+        command.env(RELAY_ENV, relay.to_string());
+    }
+    command.spawn().expect("codehud-hook starts")
 }
 
 async fn send_event(child: &mut Child, stdin: &[u8]) {
@@ -271,7 +284,7 @@ async fn test_engine_answers_frames_it_cannot_use_and_keeps_the_connection() {
     assert!(matches!(
         second,
         Message::Error {
-            code: ErrorCode::UnknownMessage,
+            code: ErrorCode::Refused,
             ..
         }
     ));
@@ -414,5 +427,372 @@ async fn test_subscription_starts_with_every_current_chat() {
         "{snapshot:?}"
     );
     assert!(woken.load(std::sync::atomic::Ordering::Relaxed) >= 1);
+    engine.shutdown().await;
+}
+
+const UNDO: Duration = Duration::from_millis(200);
+
+fn chat() -> SessionId {
+    SessionId::new(CHAT)
+}
+
+async fn start_engine_with_undo(temp: &TempRoot, undo_window: Duration) -> Engine {
+    let mut config = config(temp, temp.path().join("no-claude-here"), HOUR);
+    config.undo_window = undo_window;
+    Engine::start(config).await.expect("the engine starts")
+}
+
+/// The next status of answer `id` that `wanted` accepts.
+async fn answer_status(
+    subscription: &mut Subscription,
+    id: AnswerId,
+    wanted: impl Fn(&AnswerStatus) -> bool,
+) -> AnswerStatus {
+    let event = next_matching(subscription, |event| {
+        matches!(event, Event::Answer { id: seen, status, .. } if *seen == id && wanted(status))
+    })
+    .await;
+    let Event::Answer { status, .. } = event else {
+        unreachable!("next_matching gave a non-answer event");
+    };
+    status
+}
+
+async fn printed(child: Child) -> Value {
+    let output = finish(child).await;
+    assert!(output.status.success());
+    serde_json::from_slice(&output.stdout).expect("the hook printed JSON")
+}
+
+#[tokio::test]
+async fn test_answer_allow_reaches_the_hook_only_after_the_undo_window() {
+    let temp = TempRoot::new();
+    let engine = start_engine(&temp).await;
+    let mut events = engine.subscribe(None);
+    let child = hook(&temp, "permission-request-write.json", 60_000).await;
+    let (question, _) =
+        first_question(&chat_in_state(&mut events, SessionState::NeedsAnswer).await);
+
+    let sent_at = Instant::now();
+    let id = engine
+        .answer(&chat(), Some(question), Answer::Allow)
+        .expect("the answer fits");
+    let pending = answer_status(&mut events, id, |_| true).await;
+    let output = printed(child).await;
+
+    assert!(
+        matches!(pending, AnswerStatus::Pending { undo_ms } if undo_ms == 200),
+        "{pending:?}"
+    );
+    assert!(
+        sent_at.elapsed() >= UNDO,
+        "went after {:?}",
+        sent_at.elapsed()
+    );
+    assert_eq!(output, fixture("answer-permission-allow.json"));
+    assert_eq!(
+        answer_status(&mut events, id, |_| true).await,
+        AnswerStatus::Sent
+    );
+    assert_eq!(engine.sessions()[0].state, SessionState::Running);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_answer_choice_reaches_the_hook_as_the_request_input_with_answers() {
+    let temp = TempRoot::new();
+    let engine = start_engine(&temp).await;
+    let mut events = engine.subscribe(None);
+    let child = hook(&temp, "permission-request-ask-user-question.json", 60_000).await;
+    let (question, kind) =
+        first_question(&chat_in_state(&mut events, SessionState::NeedsAnswer).await);
+    assert!(matches!(kind, QuestionKind::Choice { .. }));
+
+    let green = Answer::Choose {
+        answers: [(
+            "Which color do you prefer?".to_owned(),
+            vec!["Green".to_owned()],
+        )]
+        .into(),
+    };
+    engine
+        .answer(&chat(), Some(question), green)
+        .expect("the picks fit");
+    let mut expected = fixture("answer-permission-ask-user-question.json");
+    expected["hookSpecificOutput"]["decision"]["updatedInput"]["questions"] =
+        fixture("permission-request-ask-user-question.json")["tool_input"]["questions"].clone();
+
+    assert_eq!(printed(child).await, expected);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_undo_takes_the_answer_back_and_the_question_stays_open() {
+    let temp = TempRoot::new();
+    let engine = start_engine(&temp).await;
+    let mut events = engine.subscribe(None);
+    let child = hook(&temp, "permission-request-write.json", 60_000).await;
+    let (question, _) =
+        first_question(&chat_in_state(&mut events, SessionState::NeedsAnswer).await);
+
+    let allow = engine
+        .answer(&chat(), Some(question), Answer::Allow)
+        .expect("the answer fits");
+    engine.undo(allow).expect("still inside the window");
+    answer_status(&mut events, allow, |status| *status == AnswerStatus::Undone).await;
+    time::sleep(UNDO * 2).await;
+
+    assert_eq!(engine.sessions()[0].state, SessionState::NeedsAnswer);
+    let deny = Answer::Deny {
+        message: Some("Not now".to_owned()),
+        interrupt: false,
+    };
+    let denied = engine
+        .answer(&chat(), Some(question), deny)
+        .expect("the question is still open");
+    assert_eq!(printed(child).await, fixture("answer-permission-deny.json"));
+    answer_status(&mut events, denied, |status| *status == AnswerStatus::Sent).await;
+    assert!(matches!(
+        engine.undo(denied),
+        Err(Error::UndoTooLate { .. })
+    ));
+    assert!(matches!(
+        engine.undo(AnswerId::new(999)),
+        Err(Error::UnknownAnswer { .. })
+    ));
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_answer_near_the_hook_deadline_goes_a_margin_before_it() {
+    let temp = TempRoot::new();
+    let engine = start_engine_with_undo(&temp, Duration::from_secs(5)).await;
+    let mut events = engine.subscribe(None);
+    let child = hook(&temp, "permission-request-write.json", 3_000).await;
+    let (question, _) =
+        first_question(&chat_in_state(&mut events, SessionState::NeedsAnswer).await);
+
+    let id = engine
+        .answer(&chat(), Some(question), Answer::Allow)
+        .expect("the answer fits");
+    let pending = answer_status(&mut events, id, |_| true).await;
+
+    assert!(
+        matches!(pending, AnswerStatus::Pending { undo_ms } if undo_ms <= 2_000),
+        "{pending:?}"
+    );
+    assert_eq!(
+        printed(child).await,
+        fixture("answer-permission-allow.json")
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_answer_that_does_not_fit_is_refused_and_nothing_is_sent() {
+    let temp = TempRoot::new();
+    let engine = start_engine(&temp).await;
+    let mut events = engine.subscribe(None);
+    let child = hook(&temp, "permission-request-write.json", 60_000).await;
+    let (question, _) =
+        first_question(&chat_in_state(&mut events, SessionState::NeedsAnswer).await);
+    let refused = |result: codehud_core::Result<AnswerId>| match result {
+        Err(Error::Unanswerable { problem }) => problem,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+
+    let always = Answer::AllowAlways {
+        updates: Vec::new(),
+    };
+    let reply = Answer::Reply {
+        text: "hi".to_owned(),
+    };
+    assert_eq!(
+        refused(engine.answer(&chat(), Some(question), always)),
+        AnswerProblem::NoSuggestions
+    );
+    assert_eq!(
+        refused(engine.answer(&chat(), Some(QuestionId::new(999)), Answer::Allow)),
+        AnswerProblem::UnknownQuestion
+    );
+    assert_eq!(
+        refused(engine.answer(&chat(), None, reply)),
+        AnswerProblem::NotRelayed
+    );
+    assert_eq!(
+        refused(engine.answer(&SessionId::new("nobody"), None, Answer::Interrupt)),
+        AnswerProblem::UnknownChat
+    );
+    engine
+        .answer(&chat(), Some(question), Answer::Allow)
+        .expect("fits");
+    assert_eq!(
+        refused(engine.answer(&chat(), Some(question), Answer::Allow)),
+        AnswerProblem::AlreadyPending
+    );
+    printed(child).await;
+    engine.shutdown().await;
+}
+
+/// A stand-in for `codehud claude`, connected from this test process, whose pid it names.
+struct FakeRelay {
+    stream: UnixStream,
+}
+
+impl FakeRelay {
+    async fn connect(temp: &TempRoot, relay_pid: u32) -> Self {
+        let mut stream = UnixStream::connect(temp.socket()).await.expect("connects");
+        let hello = Message::RelayHello {
+            relay_pid,
+            child_pid: 1,
+            cwd: PathBuf::from("/Users/dev/scratch"),
+        };
+        stream
+            .write_all(&encode_frame(&hello).expect("encodes"))
+            .await
+            .expect("says hello");
+        Self { stream }
+    }
+
+    async fn request(&mut self) -> Message {
+        read_reply(&mut self.stream).await
+    }
+
+    async fn result(&mut self, outcome: RelayOutcome) {
+        let frame = encode_frame(&Message::RelayResult { outcome }).expect("encodes");
+        self.stream.write_all(&frame).await.expect("answers");
+    }
+}
+
+async fn relayed_chat(events: &mut Subscription, state: SessionState) {
+    next_matching(events, |event| {
+        matches!(event, Event::SessionChanged { session }
+            if session.id.as_str() == CHAT && session.relayed && session.state == state)
+    })
+    .await;
+}
+
+async fn relayed_hook(temp: &TempRoot, name: &str) {
+    let mut child = spawn_hook_in(temp, 60_000, Some(std::process::id()));
+    send_event(&mut child, &hook_stdin(name, CHAT)).await;
+    finish(child).await;
+}
+
+#[tokio::test]
+async fn test_reply_and_interrupt_go_through_the_chat_relay() {
+    let temp = TempRoot::new();
+    let engine = start_engine(&temp).await;
+    let mut events = engine.subscribe(None);
+    let mut relay = FakeRelay::connect(&temp, std::process::id()).await;
+    relayed_hook(&temp, "session-start.json").await;
+    relayed_chat(&mut events, SessionState::Done).await;
+
+    let text = "first line\nsecond line";
+    let reply = Answer::Reply {
+        text: text.to_owned(),
+    };
+    let replied = engine
+        .answer(&chat(), None, reply)
+        .expect("the chat is at its prompt");
+    assert_eq!(
+        relay.request().await,
+        Message::RelaySend {
+            text: text.to_owned()
+        }
+    );
+    relay.result(RelayOutcome::Sent).await;
+    answer_status(&mut events, replied, |status| *status == AnswerStatus::Sent).await;
+
+    relayed_hook(&temp, "user-prompt-submit.json").await;
+    relayed_chat(&mut events, SessionState::Running).await;
+    let stopped = engine
+        .answer(&chat(), None, Answer::Interrupt)
+        .expect("Claude is working");
+    assert_eq!(relay.request().await, Message::RelayInterrupt);
+    relay
+        .result(RelayOutcome::Refused {
+            reason: RelayRefusal::Exited,
+        })
+        .await;
+
+    let failed = answer_status(&mut events, stopped, |status| {
+        matches!(status, AnswerStatus::Failed { .. })
+    })
+    .await;
+    assert_eq!(
+        failed,
+        AnswerStatus::Failed {
+            reason: AnswerFailure::Refused {
+                refusal: RelayRefusal::Exited
+            }
+        }
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_relay_typing_refusal_comes_back_and_a_closed_relay_unrelays_the_chat() {
+    let temp = TempRoot::new();
+    let engine = start_engine(&temp).await;
+    let mut events = engine.subscribe(None);
+    let mut relay = FakeRelay::connect(&temp, std::process::id()).await;
+    relayed_hook(&temp, "session-start.json").await;
+    relayed_chat(&mut events, SessionState::Done).await;
+
+    let reply = Answer::Reply {
+        text: "hello".to_owned(),
+    };
+    let id = engine.answer(&chat(), None, reply).expect("fits");
+    relay.request().await;
+    relay
+        .result(RelayOutcome::Refused {
+            reason: RelayRefusal::Typing,
+        })
+        .await;
+    let failed = answer_status(&mut events, id, |status| {
+        matches!(status, AnswerStatus::Failed { .. })
+    })
+    .await;
+    drop(relay);
+    let unrelayed = next_matching(&mut events, |event| {
+        matches!(event, Event::SessionChanged { session }
+            if session.id.as_str() == CHAT && !session.relayed)
+    })
+    .await;
+
+    assert_eq!(
+        failed,
+        AnswerStatus::Failed {
+            reason: AnswerFailure::Refused {
+                refusal: RelayRefusal::Typing
+            }
+        }
+    );
+    assert!(matches!(unrelayed, Event::SessionChanged { .. }));
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn test_relay_hello_naming_another_process_is_refused() {
+    let temp = TempRoot::new();
+    let engine = start_engine(&temp).await;
+    let mut events = engine.subscribe(None);
+    let other = std::process::id() + 1;
+    let mut relay = FakeRelay::connect(&temp, other).await;
+
+    let reply = relay.request().await;
+    let mut child = spawn_hook_in(&temp, 60_000, Some(other));
+    send_event(&mut child, &hook_stdin("session-start.json", CHAT)).await;
+    finish(child).await;
+    let session = chat_in_state(&mut events, SessionState::Done).await;
+
+    assert!(matches!(
+        reply,
+        Message::Error {
+            code: ErrorCode::Refused,
+            ..
+        }
+    ));
+    assert!(matches!(session, Event::SessionChanged { session } if !session.relayed));
     engine.shutdown().await;
 }

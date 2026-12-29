@@ -2,8 +2,53 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     game::{GameIdentity, GamePolicy},
-    session::{Session, SessionId},
+    protocol::RelayRefusal,
+    session::{AnswerId, Session, SessionId},
 };
+
+/// Why a sent answer did not reach Claude Code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AnswerFailure {
+    /// The question was answered in the terminal, or the chat moved on, before the answer went.
+    QuestionClosed,
+    /// The hook that asked stopped waiting, so only the terminal can answer now.
+    HookGone,
+    /// The chat ended.
+    ChatGone,
+    /// The chat's `codehud claude` relay went away.
+    RelayGone,
+    /// The chat is no longer at its prompt (a reply) or no longer working (an interrupt).
+    NotReady,
+    /// The relay did not type the reply or send Esc.
+    Refused {
+        /// Why.
+        refusal: RelayRefusal,
+    },
+}
+
+/// What happened to a sent answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AnswerStatus {
+    /// The answer waits out the undo window and goes after `undo_ms`; Undo takes it back until
+    /// then.
+    Pending {
+        /// How long Undo stays available, from when this event was sent.
+        undo_ms: u64,
+    },
+    /// Undo took the answer back before it went; the question is open again.
+    Undone,
+    /// The answer reached the hook, or the relay typed the reply or sent Esc.
+    Sent,
+    /// The answer did not reach Claude Code.
+    Failed {
+        /// Why.
+        reason: AnswerFailure,
+    },
+}
 
 /// Whether CodeHUD reaches Claude Code, as the Connection settings and the offline ticker show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +83,15 @@ pub enum Event {
     SessionRemoved {
         /// Its id.
         id: SessionId,
+    },
+    /// A sent answer moved on: it waits out the undo window, was taken back, went or failed.
+    Answer {
+        /// The answer.
+        id: AnswerId,
+        /// The chat it was sent to.
+        session: SessionId,
+        /// What happened to it.
+        status: AnswerStatus,
     },
     /// A game started.
     GameStarted {
@@ -105,6 +159,20 @@ mod tests {
             Event::SessionChanged { session },
             Event::SessionRemoved {
                 id: SessionId::new("s1"),
+            },
+            Event::Answer {
+                id: AnswerId::new(3),
+                session: SessionId::new("s1"),
+                status: AnswerStatus::Pending { undo_ms: 2000 },
+            },
+            Event::Answer {
+                id: AnswerId::new(3),
+                session: SessionId::new("s1"),
+                status: AnswerStatus::Failed {
+                    reason: AnswerFailure::Refused {
+                        refusal: RelayRefusal::Typing,
+                    },
+                },
             },
             Event::GameStarted {
                 pid: 77,

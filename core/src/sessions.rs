@@ -89,7 +89,7 @@ struct Tracked {
     cwd: PathBuf,
     name: Option<String>,
     pid: Option<u32>,
-    relayed: bool,
+    relay: Option<u32>,
     open: Vec<Open>,
     hooked: bool,
     last_heard: Instant,
@@ -101,7 +101,7 @@ impl Tracked {
             cwd,
             name: None,
             pid: None,
-            relayed: false,
+            relay: None,
             open: Vec::new(),
             hooked: false,
             last_heard: now,
@@ -118,16 +118,29 @@ impl Tracked {
         }
     }
 
-    fn snapshot(&self, id: &SessionId) -> Session {
+    fn snapshot(&self, id: &SessionId, relayed: bool) -> Session {
         Session {
             id: id.clone(),
             cwd: self.cwd.clone(),
             name: self.name.clone(),
             pid: self.pid,
-            relayed: self.relayed,
+            relayed,
             state: self.state(),
             questions: self.open.iter().map(|open| open.question.clone()).collect(),
         }
+    }
+
+    /// The connected relay this chat runs in: the one its hook events named, else the one whose
+    /// child is the chat's Claude Code process.
+    fn relay_in(&self, relays: &BTreeMap<u32, u32>) -> Option<u32> {
+        self.relay
+            .filter(|relay| relays.contains_key(relay))
+            .or_else(|| {
+                let pid = self.pid?;
+                relays
+                    .iter()
+                    .find_map(|(relay, child)| (*child == pid).then_some(*relay))
+            })
     }
 
     fn close_all(&mut self, closed: &mut Vec<QuestionId>) {
@@ -152,6 +165,7 @@ impl Tracked {
 pub struct Registry {
     sessions: BTreeMap<SessionId, Tracked>,
     removed: BTreeMap<SessionId, Instant>,
+    relays: BTreeMap<u32, u32>,
     next_question: u64,
     gone_after: Duration,
 }
@@ -163,6 +177,7 @@ impl Registry {
         Self {
             sessions: BTreeMap::new(),
             removed: BTreeMap::new(),
+            relays: BTreeMap::new(),
             next_question: 1,
             gone_after,
         }
@@ -172,13 +187,68 @@ impl Registry {
     pub fn sessions(&self) -> Vec<Session> {
         self.sessions
             .iter()
-            .map(|(id, tracked)| tracked.snapshot(id))
+            .map(|(id, tracked)| self.snapshot(id, tracked))
             .collect()
     }
 
     /// One chat as it is now.
     pub fn session(&self, id: &SessionId) -> Option<Session> {
-        self.sessions.get(id).map(|tracked| tracked.snapshot(id))
+        self.sessions
+            .get(id)
+            .map(|tracked| self.snapshot(id, tracked))
+    }
+
+    fn snapshot(&self, id: &SessionId, tracked: &Tracked) -> Session {
+        tracked.snapshot(id, tracked.relay_in(&self.relays).is_some())
+    }
+
+    /// The process id of the connected `codehud claude` relay the chat runs in.
+    pub fn relay_of(&self, id: &SessionId) -> Option<u32> {
+        self.sessions.get(id)?.relay_in(&self.relays)
+    }
+
+    /// The chat's Claude Code process: from `claude agents --json`, else its relay's child.
+    pub fn claude_pid(&self, id: &SessionId) -> Option<u32> {
+        let tracked = self.sessions.get(id)?;
+        tracked
+            .pid
+            .or_else(|| self.relays.get(&tracked.relay?).copied())
+    }
+
+    /// The tool input a permission or choice question asked with, which a choice's answer is
+    /// built from.
+    pub fn tool_input(&self, question: QuestionId) -> Option<&Value> {
+        let (id, index) = self.find(question)?;
+        let asker = self.sessions.get(&id)?.open.get(index)?.asker.as_ref()?;
+        Some(&asker.tool_input)
+    }
+
+    /// A relay connected to the app, running Claude Code as `child_pid`; the chats in it become
+    /// relayed.
+    pub fn relay_connected(&mut self, relay_pid: u32, child_pid: u32) -> Outcome {
+        self.change_relays(|relays| {
+            relays.insert(relay_pid, child_pid);
+        })
+    }
+
+    /// A relay's connection closed; the chats in it are no longer relayed.
+    pub fn relay_disconnected(&mut self, relay_pid: u32) -> Outcome {
+        self.change_relays(|relays| {
+            relays.remove(&relay_pid);
+        })
+    }
+
+    fn change_relays(&mut self, change: impl FnOnce(&mut BTreeMap<u32, u32>)) -> Outcome {
+        let before = self.sessions();
+        change(&mut self.relays);
+        Outcome {
+            changed: self
+                .sessions()
+                .into_iter()
+                .filter(|session| !before.contains(session))
+                .collect(),
+            ..Outcome::default()
+        }
     }
 
     /// The pids of the chats whose Claude Code process is known.
@@ -191,6 +261,12 @@ impl Registry {
 
     /// Applies one hook event.
     pub fn apply(&mut self, input: &HookInput, now: Instant) -> Outcome {
+        self.apply_from(input, None, now)
+    }
+
+    /// Applies one hook event that came from a chat running in the relay `relay`, when the hook
+    /// named one; the chat keeps the relay it was last named with.
+    pub fn apply_from(&mut self, input: &HookInput, relay: Option<u32>, now: Instant) -> Outcome {
         let mut outcome = Outcome::default();
         let id = &input.session_id;
         self.forget_old_removals(now);
@@ -219,6 +295,9 @@ impl Registry {
         tracked.cwd = PathBuf::from(&input.cwd);
         tracked.hooked = true;
         tracked.last_heard = now;
+        if relay.is_some() {
+            tracked.relay = relay;
+        }
         let agent_id = input.agent_id.as_deref();
         let closed = &mut outcome.closed;
         match &input.event {
@@ -932,6 +1011,60 @@ mod tests {
 
         assert_eq!(outcome.removed, vec![SessionId::new("dead")]);
         assert_eq!(registry.pids(), vec![41]);
+    }
+
+    #[test]
+    fn test_registry_chat_named_by_its_hooks_is_relayed_while_the_relay_is_connected() {
+        let mut registry = Registry::new(GONE);
+        let now = Instant::now();
+        registry.apply_from(&hook_input("session-start.json", CHAT), Some(77), now);
+        assert!(!session(&registry).relayed, "no relay connected yet");
+
+        let connected = registry.relay_connected(77, 500);
+        assert_eq!(connected.changed, vec![session(&registry)]);
+        assert!(session(&registry).relayed);
+        assert_eq!(registry.relay_of(&id()), Some(77));
+
+        registry.apply(&hook_input("stop.json", CHAT), now);
+        assert_eq!(
+            registry.relay_of(&id()),
+            Some(77),
+            "an event without a relay keeps it"
+        );
+
+        let gone = registry.relay_disconnected(77);
+        assert_eq!(gone.changed.len(), 1);
+        assert!(!session(&registry).relayed);
+        assert_eq!(registry.relay_of(&id()), None);
+    }
+
+    #[test]
+    fn test_registry_relay_whose_child_is_a_listed_chat_relays_it() {
+        let mut registry = Registry::new(GONE);
+        let now = Instant::now();
+        registry.reconcile(&[entry(CHAT, 500, AgentStatus::Idle)], now);
+
+        let other = registry.relay_connected(88, 501);
+        let same = registry.relay_connected(89, 500);
+
+        assert!(other.is_empty());
+        assert_eq!(same.changed.len(), 1);
+        assert_eq!(registry.relay_of(&id()), Some(89));
+    }
+
+    #[test]
+    fn test_registry_tool_input_is_the_asked_input() {
+        let mut registry = Registry::new(GONE);
+        let request = fixture("permission-request-ask-user-question.json");
+        play(
+            &mut registry,
+            &["permission-request-ask-user-question.json"],
+            Instant::now(),
+        );
+        let question = only_question(&registry).id;
+
+        assert_eq!(registry.tool_input(question), Some(&request["tool_input"]));
+        assert_eq!(registry.tool_input(QuestionId::new(999)), None);
     }
 
     #[test]

@@ -66,7 +66,7 @@ fn serve(reader: &mut impl Read, writer: &mut impl Write) -> Outcome {
     loop {
         let reply = match read_frame(reader) {
             Ok(None) => return Ok(()),
-            Ok(Some(Message::HookEvent { input, wait_ms })) => {
+            Ok(Some(Message::HookEvent { input, wait_ms, .. })) => {
                 if !matches!(input.event, HookEvent::PermissionRequest { .. }) {
                     return Err(format!("unexpected event {}", input.event.name()));
                 }
@@ -93,6 +93,7 @@ fn drive(
     let event = Message::HookEvent {
         input,
         wait_ms: Some(5_000),
+        relay: None,
     };
     write_frame(writer, &event).map_err(context("sending the hook event"))?;
     expect_eq(

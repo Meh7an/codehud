@@ -1,9 +1,11 @@
-//! CodeHUD's core logic: sessions, answers, input and game policy, with no UI or platform code;
-//! the engine that serves `codehud-hook` and streams sessions to the interface; the installer
-//! that connects it to Claude Code; and the files it reads: the settings, the games list and the
-//! built-in anti-cheat list.
+//! CodeHUD's core logic: sessions, answers, input and game policy, with no UI code; the engine
+//! that serves `codehud-hook` and the `codehud claude` relays, sends answers once their undo
+//! window has passed and streams sessions to the interface; bringing a chat's terminal forward;
+//! the installer that connects it to Claude Code; and the files it reads: the settings, the games
+//! list and the built-in anti-cheat list.
 
 mod agents;
+mod answers;
 mod anti_cheat;
 mod config;
 mod controls;
@@ -15,17 +17,19 @@ mod games;
 mod installer;
 mod sessions;
 mod settings;
+mod terminal;
 #[cfg(test)]
 mod test_support;
 
 pub use agents::{AgentEntry, AgentStatus, parse_agents, parse_version};
+pub use answers::{AnswerProblem, DEADLINE_MARGIN, UndoQueue, hook_output};
 pub use anti_cheat::{AntiCheatList, Product};
 pub use config::{ConfigFile, Document, LoadNotice, Loaded, Migration, config_dir};
 pub use controls::{KeyChord, PadBinding, PadButton};
 #[cfg(unix)]
 pub use engine::{
-    COMMAND_TIMEOUT, Engine, EngineConfig, GONE_AFTER, PID_CHECK_EVERY, POLL_EVERY, Subscription,
-    Wake,
+    COMMAND_TIMEOUT, Engine, EngineConfig, GONE_AFTER, PID_CHECK_EVERY, POLL_EVERY, RELAY_TIMEOUT,
+    Subscription, Wake, undo_window,
 };
 pub use error::{Error, Result};
 pub use finder::{ClaudeCode, Finder, SHELL_TIMEOUT, VERSION_TIMEOUT};
@@ -40,3 +44,4 @@ pub use settings::{
     Accessibility, Binding, Controls, Corner, Density, GamesSettings, General, HudSize, Motion,
     Settings, Voice, VoicePack,
 };
+pub use terminal::{Forwarded, bring_forward};

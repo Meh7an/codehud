@@ -19,12 +19,18 @@ pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
 
 const PREFIX_LEN: usize = 4;
 
+/// The environment variable a `codehud claude` relay sets for the Claude Code it starts, holding
+/// the relay's process id. Claude Code passes it on to its hooks, so `codehud-hook` can tell the
+/// app which relay a chat runs in.
+pub const RELAY_ENV: &str = "CODEHUD_RELAY";
+
 string_enum! {
-    /// Why the relay did not type a reply.
+    /// Why the relay did not type a reply or send Esc.
     pub enum RelayRefusal {
-        /// The user has typed in the terminal since the last Enter.
+        /// Something was typed in the terminal since the last Enter, Ctrl-C or Ctrl-U, or while
+        /// the reply was being typed, so the input box may hold the user's own text.
         Typing => "typing",
-        /// Claude is working, so the prompt is not free.
+        /// The relay is still handling an earlier request.
         Busy => "busy",
         /// The relayed Claude Code has exited.
         Exited => "exited",
@@ -56,6 +62,9 @@ string_enum! {
         Malformed => "malformed",
         /// The frame is over the size limit; the connection closes.
         TooLarge => "too_large",
+        /// The message is known but not allowed here, such as a relay message from a peer that
+        /// has not said hello, or a second hello.
+        Refused => "refused",
     }
 }
 
@@ -77,6 +86,10 @@ pub enum Message {
         /// reply only says it was applied.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wait_ms: Option<u64>,
+        /// The process id of the `codehud claude` relay the chat runs in, from [`RELAY_ENV`];
+        /// none for a chat started without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<u32>,
     },
     /// App to hook: the answer to an event; no output means the hook prints nothing and Claude
     /// Code carries on as if CodeHUD were not there, which is every non-blocking event's reply.
@@ -85,7 +98,8 @@ pub enum Message {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<HookOutput>,
     },
-    /// Relay to app: a `codehud claude` relay announces itself.
+    /// Relay to app: a `codehud claude` relay announces itself, once, on a connection it keeps
+    /// open while it runs; the app then sends it requests on that connection, one at a time.
     RelayHello {
         /// The relay's process.
         relay_pid: u32,
@@ -285,6 +299,7 @@ mod tests {
             Message::HookEvent {
                 input,
                 wait_ms: Some(590_000),
+                relay: Some(4242),
             },
             Message::HookReply {
                 output: Some(output),
@@ -424,6 +439,26 @@ mod tests {
                 text: "hi".to_owned()
             })
         );
+    }
+
+    #[test]
+    fn test_hook_event_from_a_hook_without_relay_field_has_none() {
+        let body = json!({
+            "v": 1,
+            "type": "hook_event",
+            "input": fixture("stop.json"),
+        });
+
+        let message = read_frame(&mut Cursor::new(raw_frame(&body))).expect("reads");
+
+        assert!(matches!(
+            message,
+            Some(Message::HookEvent {
+                wait_ms: None,
+                relay: None,
+                ..
+            })
+        ));
     }
 
     #[test]

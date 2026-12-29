@@ -16,7 +16,7 @@ mod test_support;
 pub mod transport;
 
 pub use error::{Error, Result};
-pub use event::{ConnectionStatus, Event};
+pub use event::{AnswerFailure, AnswerStatus, ConnectionStatus, Event};
 pub use game::{ExcludedBy, GameIdentity, GamePolicy, NotInjectableReason, Store, StoreRef};
 pub use hook::{
     HookDecision, HookEvent, HookInput, HookOutput, InterruptReason, InterruptSource, InterruptVia,
@@ -28,10 +28,10 @@ pub use permission::{
     RuleSet,
 };
 pub use protocol::{
-    ErrorCode, MAX_FRAME_LEN, Message, PROTOCOL_VERSION, RelayOutcome, RelayRefusal, decode_body,
-    encode_frame, frame_len, read_frame, write_frame,
+    ErrorCode, MAX_FRAME_LEN, Message, PROTOCOL_VERSION, RELAY_ENV, RelayOutcome, RelayRefusal,
+    decode_body, encode_frame, frame_len, read_frame, write_frame,
 };
 pub use session::{
-    Answer, ChoiceOption, ChoiceQuestion, Question, QuestionId, QuestionKind, Session, SessionId,
-    SessionState,
+    Answer, AnswerId, ChoiceOption, ChoiceQuestion, Question, QuestionId, QuestionKind, Session,
+    SessionId, SessionState,
 };

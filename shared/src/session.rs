@@ -65,6 +65,23 @@ impl QuestionId {
     }
 }
 
+/// CodeHUD's own id for one sent answer, which Undo names while it waits out the undo window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AnswerId(u64);
+
+impl AnswerId {
+    /// Wraps a number the core hands out.
+    pub fn new(id: u64) -> Self {
+        Self(id)
+    }
+
+    /// The number.
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
 /// One option of an AskUserQuestion question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChoiceOption {
