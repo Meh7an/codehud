@@ -1,11 +1,13 @@
 //! The Unix domain socket transport, on macOS and Linux.
 //!
-//! Sockets live in a folder private to the user: on macOS `$TMPDIR/codehud/`, on Linux
-//! `$XDG_RUNTIME_DIR/codehud/`, else `codehud-<uid>/` in the temporary folder. The folder must be
-//! owned by the user with mode 0700, and each socket gets mode 0600.
+//! Sockets live in a folder private to the user: on macOS `codehud/` in the per-user temporary
+//! folder the system gives (the usual `$TMPDIR`), on Linux `$XDG_RUNTIME_DIR/codehud/`, else
+//! `codehud-<uid>/` in the temporary folder. The folder must be owned by the user with mode 0700,
+//! and each socket gets mode 0600.
 
+#[cfg(not(target_os = "macos"))]
+use std::env;
 use std::{
-    env,
     fs::{self, DirBuilder, Permissions},
     io,
     os::unix::{
@@ -23,45 +25,56 @@ const DIR_NAME: &str = "codehud";
 const APP_SOCKET: &str = "app.sock";
 const DIR_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
-
-/// The user's id: the owner of the per-user temporary folder macOS gives every user.
 #[cfg(target_os = "macos")]
-fn current_uid() -> Result<u32> {
-    Ok(fs::metadata(env::temp_dir())?.uid())
+const PATH_BUF_LEN: usize = 1024;
+
+/// This process's effective user id, which every socket peer must share.
+pub fn current_uid() -> u32 {
+    // SAFETY: geteuid takes no arguments, touches no memory and cannot fail.
+    unsafe { libc::geteuid() }
 }
 
-/// The user's id: the owner of this process's `/proc` entry.
-#[cfg(not(target_os = "macos"))]
-fn current_uid() -> Result<u32> {
-    Ok(fs::metadata("/proc/self")?.uid())
-}
-
-/// CodeHUD's private socket folder.
+/// CodeHUD's private socket folder, in the per-user temporary folder read from the system, so a
+/// process started without `TMPDIR` finds the same folder.
 ///
 /// # Errors
-/// Never fails on macOS.
+/// Returns [`Error::Io`] when the system gives no per-user temporary folder.
 #[cfg(target_os = "macos")]
 pub fn runtime_dir() -> Result<PathBuf> {
-    Ok(env::temp_dir().join(DIR_NAME))
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+    let mut buf = vec![0_u8; PATH_BUF_LEN];
+    // SAFETY: `buf` is writable for `buf.len()` bytes, and confstr writes at most that many.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if len == 0 || len > buf.len() {
+        return Err(io::Error::other("the system gives no per-user temporary folder").into());
+    }
+    buf.truncate(len - 1);
+    Ok(PathBuf::from(OsString::from_vec(buf)).join(DIR_NAME))
 }
 
 /// CodeHUD's private socket folder.
 ///
 /// # Errors
-/// Returns [`Error::Io`] when `XDG_RUNTIME_DIR` is not set and the user's id cannot be read.
+/// Never fails on Linux.
 #[cfg(not(target_os = "macos"))]
 pub fn runtime_dir() -> Result<PathBuf> {
     match env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
         Some(dir) if dir.is_absolute() => Ok(dir.join(DIR_NAME)),
-        _ => Ok(env::temp_dir().join(format!("{DIR_NAME}-{}", current_uid()?))),
+        _ => Ok(env::temp_dir().join(format!("{DIR_NAME}-{}", current_uid()))),
     }
 }
 
 fn check_private_dir(dir: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(dir)?;
-    let private = metadata.is_dir()
-        && metadata.uid() == current_uid()?
-        && metadata.mode() & 0o777 == DIR_MODE;
+    let private =
+        metadata.is_dir() && metadata.uid() == current_uid() && metadata.mode() & 0o777 == DIR_MODE;
     if private {
         Ok(())
     } else {
@@ -174,6 +187,15 @@ pub struct UnixEndpoint {
     path: PathBuf,
 }
 
+impl UnixEndpoint {
+    /// The bound listener, for an async runtime to accept on a duplicate of it
+    /// (`UnixListener::try_clone`). Keep the endpoint while serving: dropping it removes the
+    /// socket file.
+    pub fn listener(&self) -> &UnixListener {
+        &self.listener
+    }
+}
+
 impl Listener for UnixEndpoint {
     type Connection = UnixStream;
 
@@ -197,7 +219,7 @@ impl Connection for UnixStream {
 #[cfg(test)]
 mod tests {
     use std::{
-        process,
+        env, process,
         sync::atomic::{AtomicU32, Ordering},
         thread,
     };
@@ -361,5 +383,26 @@ mod tests {
         assert_eq!(app.path(), dir.join("app.sock"));
         assert_eq!(game.path(), dir.join("game-4321.sock"));
         assert!(dir.is_absolute());
+    }
+
+    #[test]
+    fn test_current_uid_owns_the_folders_it_creates() {
+        let temp = TempRoot::new();
+
+        let owner = fs::metadata(&temp.root).expect("folder exists").uid();
+
+        assert_eq!(owner, current_uid());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_runtime_folder_sits_in_the_users_own_temporary_folder() {
+        let dir = runtime_dir().expect("runtime folder");
+
+        let parent = fs::metadata(dir.parent().expect("has a parent")).expect("parent exists");
+
+        assert!(parent.is_dir());
+        assert_eq!(parent.uid(), current_uid());
+        assert_eq!(dir.file_name(), Some(DIR_NAME.as_ref()));
     }
 }

@@ -16,7 +16,7 @@ mod test_support;
 pub mod transport;
 
 pub use error::{Error, Result};
-pub use event::Event;
+pub use event::{ConnectionStatus, Event};
 pub use game::{ExcludedBy, GameIdentity, GamePolicy, NotInjectableReason, Store, StoreRef};
 pub use hook::{
     HookDecision, HookEvent, HookInput, HookOutput, InterruptReason, InterruptSource, InterruptVia,

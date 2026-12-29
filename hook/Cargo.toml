@@ -8,3 +8,9 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+codehud-shared = { version = "0.1.0", path = "../shared" }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+codehud-core = { path = "../core" }
+tokio = { version = "1.55.1", features = ["rt", "macros", "process", "time", "io-util"] }

@@ -5,11 +5,30 @@ use crate::{
     session::{Session, SessionId},
 };
 
+/// Whether CodeHUD reaches Claude Code, as the Connection settings and the offline ticker show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ConnectionStatus {
+    /// `claude` answers.
+    Connected {
+        /// The version `claude --version` gives, such as `2.1.345`.
+        version: String,
+    },
+    /// `claude` cannot be run or gives no answer CodeHUD can read; CodeHUD keeps trying.
+    Lost,
+}
+
 /// A change the core reports to the interface.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Event {
+    /// CodeHUD started or stopped reaching Claude Code.
+    Connection {
+        /// The new status.
+        status: ConnectionStatus,
+    },
     /// A chat appeared or changed.
     SessionChanged {
         /// The chat as it is now.
@@ -75,6 +94,14 @@ mod tests {
             store: None,
         };
         let events = [
+            Event::Connection {
+                status: ConnectionStatus::Connected {
+                    version: "2.1.345".to_owned(),
+                },
+            },
+            Event::Connection {
+                status: ConnectionStatus::Lost,
+            },
             Event::SessionChanged { session },
             Event::SessionRemoved {
                 id: SessionId::new("s1"),

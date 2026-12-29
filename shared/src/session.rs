@@ -129,6 +129,13 @@ pub enum QuestionKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result: Option<String>,
     },
+    /// The chat waits for an answer in its terminal that CodeHUD cannot give: CodeHUD started
+    /// after it asked, its hooks are not installed, or the asking hook has gone.
+    Terminal {
+        /// What it waits for, in Claude Code's own words, when Claude Code says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waiting_for: Option<String>,
+    },
 }
 
 /// One open question of a chat.
@@ -145,8 +152,8 @@ pub struct Question {
 
 /// One Claude Code chat as CodeHUD shows it.
 ///
-/// `state` follows `questions`: NeedsAnswer while a permission or choice is open, Done while the
-/// only open question is the end of turn, Running while none is open.
+/// `state` follows `questions`: NeedsAnswer while a permission, choice or terminal question is
+/// open, Done while the only open question is the end of turn, Running while none is open.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     /// Claude Code's id.
@@ -251,6 +258,13 @@ mod tests {
                         result: Some("Done.".to_owned()),
                     },
                 },
+                Question {
+                    id: QuestionId::new(4),
+                    agent_type: None,
+                    kind: QuestionKind::Terminal {
+                        waiting_for: Some("permission prompt".to_owned()),
+                    },
+                },
             ],
         }
     }
@@ -327,6 +341,17 @@ mod tests {
         let result = ChoiceQuestion::from_tool_input(&json!({"command": "ls"}));
 
         assert!(matches!(result, Err(crate::Error::Json(_))));
+    }
+
+    #[test]
+    fn test_terminal_question_wire_form() {
+        let kind = QuestionKind::Terminal { waiting_for: None };
+
+        assert_eq!(
+            serde_json::to_value(&kind).expect("serializes"),
+            json!({"type": "terminal"})
+        );
+        round_trip(&kind);
     }
 
     #[test]

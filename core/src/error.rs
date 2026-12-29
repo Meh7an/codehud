@@ -38,6 +38,32 @@ pub enum Error {
         /// What is wrong with it.
         reason: String,
     },
+    /// Claude Code's output is not the JSON it should be.
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    /// `claude agents --json` or `claude --version` gave an answer CodeHUD cannot read.
+    #[error("Claude Code's answer cannot be read: {reason}")]
+    AgentsList {
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// `claude` could not be run, failed or took too long.
+    #[error("`claude {args}` failed: {reason}")]
+    Claude {
+        /// The arguments it ran with.
+        args: String,
+        /// What went wrong.
+        reason: String,
+    },
+    /// The app socket could not be served.
+    #[error(transparent)]
+    Socket(#[from] codehud_shared::Error),
+    /// No hook waits on the question any more, so CodeHUD cannot answer it.
+    #[error("no hook waits on question {question}")]
+    NotWaiting {
+        /// The question's id.
+        question: u64,
+    },
 }
 
 /// Result type returned by `codehud-core`.

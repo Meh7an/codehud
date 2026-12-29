@@ -5,7 +5,27 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
+use codehud_shared::HookInput;
+use serde_json::Value;
+
 static NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// One recorded Claude Code 2.1.345 hook input, as JSON.
+pub(crate) fn fixture(name: &str) -> Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures/claude-code/2.1.345")
+        .join(name);
+    let text = fs::read_to_string(path).expect("fixture is readable");
+    serde_json::from_str(&text).expect("fixture is JSON")
+}
+
+/// A recorded hook input moved to `session`, so events recorded in different chats can play as
+/// one chat.
+pub(crate) fn hook_input(name: &str, session: &str) -> HookInput {
+    let mut value = fixture(name);
+    value["session_id"] = Value::String(session.to_owned());
+    serde_json::from_value(value).expect("fixture is a hook input")
+}
 
 /// A folder of the test's own under the system's temporary folder, made with `create_dir`, so no
 /// test touches the real config folder. Dropping it removes what the test wrote there, then the

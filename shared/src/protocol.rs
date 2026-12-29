@@ -67,17 +67,19 @@ string_enum! {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Message {
-    /// Hook to app: one Claude Code hook event.
+    /// Hook to app: one Claude Code hook event. The app answers every event with a
+    /// [`Message::HookReply`] once it has applied it, and the hook stays connected until then, so
+    /// events are applied in the order Claude Code ran them.
     HookEvent {
         /// The hook input, as Claude Code wrote it.
         input: Box<HookInput>,
-        /// How long the hook waits for a reply, for a blocking event; none for an event that
-        /// needs no reply.
+        /// How long the hook waits for a decision, for a blocking event; none for an event whose
+        /// reply only says it was applied.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wait_ms: Option<u64>,
     },
-    /// App to hook: the answer to a blocking event; no output means the hook prints nothing and
-    /// Claude Code carries on as if CodeHUD were not there.
+    /// App to hook: the answer to an event; no output means the hook prints nothing and Claude
+    /// Code carries on as if CodeHUD were not there, which is every non-blocking event's reply.
     HookReply {
         /// What the hook prints.
         #[serde(default, skip_serializing_if = "Option::is_none")]
