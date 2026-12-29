@@ -5,6 +5,28 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::keys::{Key, Modifiers};
+
+/// An action the user can remap: the design's two rows in Settings, Controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Action {
+    /// Open the HUD.
+    Summon,
+    /// Open Settings.
+    Settings,
+}
+
+impl Action {
+    /// The other remappable action.
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Summon => Self::Settings,
+            Self::Settings => Self::Summon,
+        }
+    }
+}
+
 /// A controller button, by its position on the controller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,36 +93,32 @@ impl PadBinding {
 
 const MODIFIERS: [&str; 4] = ["ctrl", "alt", "shift", "meta"];
 
-/// A keyboard chord, written like `ctrl+alt+space`: modifiers, then one key, in lowercase. The
-/// modifiers are `ctrl`, `alt` (Option on macOS), `shift` and `meta` (Command on macOS, the
-/// Windows key, Super on Linux); the key is a lowercase name such as `space`, `comma` or `k`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// A keyboard chord, written like `ctrl+alt+space`: modifiers, then one key. The modifiers are
+/// `ctrl`, `alt` (Option on macOS), `shift` and `meta` (Command on macOS, the Windows key, Super
+/// on Linux); the key is one of [`Key`]'s names, such as `space`, `comma` or `k`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct KeyChord {
-    ctrl: bool,
-    alt: bool,
-    shift: bool,
-    meta: bool,
-    key: String,
+    key: Key,
+    modifiers: Modifiers,
 }
 
 impl KeyChord {
+    /// `key` with `modifiers` held.
+    pub const fn new(key: Key, modifiers: Modifiers) -> Self {
+        Self { key, modifiers }
+    }
+
     /// Reads a chord such as `ctrl+alt+space`, with the modifiers in any order.
     ///
     /// # Errors
-    /// Returns what is wrong: no key, a key that is not a lowercase name, an unknown or
-    /// repeated modifier.
+    /// Returns what is wrong: no key, a key CodeHUD has no name for, an unknown or repeated
+    /// modifier.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut parts: Vec<&str> = text.split('+').collect();
-        let key = parts.pop().unwrap_or_default();
-        if key.is_empty()
-            || MODIFIERS.contains(&key)
-            || !key
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        {
-            return Err(format!("`{text}` does not end in a lowercase key name"));
-        }
+        let name = parts.pop().unwrap_or_default();
+        let key = Key::from_name(name)
+            .ok_or_else(|| format!("`{text}` does not end in a key name CodeHUD knows"))?;
         let mut held = [false; MODIFIERS.len()];
         for part in parts {
             let index = MODIFIERS
@@ -113,59 +131,60 @@ impl KeyChord {
             held[index] = true;
         }
         let [ctrl, alt, shift, meta] = held;
-        Ok(Self {
-            ctrl,
-            alt,
-            shift,
-            meta,
-            key: key.to_owned(),
-        })
+        Ok(Self::new(
+            key,
+            Modifiers {
+                ctrl,
+                alt,
+                shift,
+                meta,
+            },
+        ))
     }
 
-    /// A chord from its parts, for the defaults written in code; `key` must be a lowercase name.
-    pub(crate) fn from_parts(key: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Self {
-        Self {
-            ctrl,
-            alt,
-            shift,
-            meta,
-            key: key.to_owned(),
-        }
+    /// The key, such as [`Key::Space`].
+    pub const fn key(&self) -> Key {
+        self.key
     }
 
-    /// The key, such as `space`.
-    pub fn key(&self) -> &str {
-        &self.key
+    /// The modifiers held with the key.
+    pub const fn modifiers(&self) -> Modifiers {
+        self.modifiers
+    }
+
+    /// Whether `key` pressed with exactly `modifiers` held is this chord.
+    pub fn matches(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.key == key && self.modifiers == modifiers
     }
 
     /// Whether Control is held.
-    pub fn ctrl(&self) -> bool {
-        self.ctrl
+    pub const fn ctrl(&self) -> bool {
+        self.modifiers.ctrl
     }
 
     /// Whether Alt (Option on macOS) is held.
-    pub fn alt(&self) -> bool {
-        self.alt
+    pub const fn alt(&self) -> bool {
+        self.modifiers.alt
     }
 
     /// Whether Shift is held.
-    pub fn shift(&self) -> bool {
-        self.shift
+    pub const fn shift(&self) -> bool {
+        self.modifiers.shift
     }
 
     /// Whether Meta (Command, the Windows key, Super) is held.
-    pub fn meta(&self) -> bool {
-        self.meta
+    pub const fn meta(&self) -> bool {
+        self.modifiers.meta
     }
 }
 
 impl fmt::Display for KeyChord {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let held = [self.ctrl, self.alt, self.shift, self.meta];
+        let held = [self.ctrl(), self.alt(), self.shift(), self.meta()];
         for (modifier, _) in MODIFIERS.iter().zip(held).filter(|(_, held)| *held) {
             write!(formatter, "{modifier}+")?;
         }
-        formatter.write_str(&self.key)
+        formatter.write_str(self.key.name())
     }
 }
 
@@ -193,7 +212,7 @@ mod tests {
 
         assert_eq!(chord.to_string(), "ctrl+alt+meta+space");
         assert!(chord.ctrl() && chord.alt() && chord.meta() && !chord.shift());
-        assert_eq!(chord.key(), "space");
+        assert_eq!(chord.key(), Key::Space);
         assert_eq!(
             KeyChord::parse("comma").expect("parses").to_string(),
             "comma"
@@ -210,9 +229,32 @@ mod tests {
             "hyper+a",
             "ctrl+Space",
             "ctrl++",
+            "ctrl+key_a",
+            "alt+hyper_key",
         ] {
             assert!(KeyChord::parse(text).is_err(), "{text:?} parsed");
         }
+    }
+
+    #[test]
+    fn test_key_chord_matches_exact_modifiers_only() {
+        let chord = KeyChord::parse("ctrl+alt+space").expect("parses");
+        let held = Modifiers {
+            ctrl: true,
+            alt: true,
+            ..Modifiers::NONE
+        };
+
+        assert!(chord.matches(Key::Space, held));
+        assert!(!chord.matches(
+            Key::Space,
+            Modifiers {
+                shift: true,
+                ..held
+            }
+        ));
+        assert!(!chord.matches(Key::Enter, held));
+        assert_eq!(KeyChord::new(Key::Space, held), chord);
     }
 
     #[test]

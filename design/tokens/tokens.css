@@ -221,6 +221,12 @@
   --timing-undo-window: 2000ms;
   --timing-ticker-fold: 6000ms;
   --timing-hold-to-confirm: 600ms;
+  --timing-release-grace: 60ms;
+
+  /* stick */
+  --stick-dead-zone: 0.3;
+  --stick-outer-ring: 0.9;
+  --stick-outer-ring-exit: 0.8;
 
   /* backup-cue */
   --backup-cue-needs-you-pulse: 400ms;

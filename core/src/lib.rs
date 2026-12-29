@@ -14,7 +14,9 @@ mod engine;
 mod error;
 mod finder;
 mod games;
+mod input;
 mod installer;
+mod keys;
 mod sessions;
 mod settings;
 mod terminal;
@@ -25,7 +27,7 @@ pub use agents::{AgentEntry, AgentStatus, parse_agents, parse_version};
 pub use answers::{AnswerProblem, DEADLINE_MARGIN, UndoQueue, hook_output};
 pub use anti_cheat::{AntiCheatList, Product};
 pub use config::{ConfigFile, Document, LoadNotice, Loaded, Migration, config_dir};
-pub use controls::{KeyChord, PadBinding, PadButton};
+pub use controls::{Action, KeyChord, PadBinding, PadButton};
 #[cfg(unix)]
 pub use engine::{
     COMMAND_TIMEOUT, Engine, EngineConfig, GONE_AFTER, PID_CHECK_EVERY, POLL_EVERY, RELAY_TIMEOUT,
@@ -34,11 +36,17 @@ pub use engine::{
 pub use error::{Error, Result};
 pub use finder::{ClaudeCode, Finder, SHELL_TIMEOUT, VERSION_TIMEOUT};
 pub use games::{BackupKind, Choice, GameEntry, GameKey, GameSettings, GamesList};
+pub use input::{
+    Bindings, ControllerFamily, Depth, DeviceId, FAN_CAPACITY, GlyphSet, InputConfig, InputEvent,
+    InputModel, Intent, KeyInput, RING_CAPACITY, ReportReader, Ring, RingItem, Slot, StickPosition,
+    StickThresholds, TYPE_INSTEAD, Tilt,
+};
 pub use installer::{
     Block, Change, ChangeKind, DiffLine, EVENT_TIMEOUT_SECS, HOOK_EVENTS, Hunk, InstallPaths,
     Installer, LineKind, Malformed, PERMISSION_TIMEOUT_SECS, Plan, State, default_hook_path,
     display_path,
 };
+pub use keys::{Key, Modifiers};
 pub use sessions::{Outcome, Registry};
 pub use settings::{
     Accessibility, Binding, Controls, Corner, Density, GamesSettings, General, HudSize, Motion,

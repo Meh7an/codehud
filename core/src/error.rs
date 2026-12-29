@@ -128,6 +128,14 @@ pub enum Error {
         /// The copy.
         path: PathBuf,
     },
+    /// A ring holds the fan of 8 and the outer ring of 8, and no more (D047).
+    #[error("a ring holds at most {capacity} items, not {items}")]
+    RingFull {
+        /// The items given.
+        items: usize,
+        /// The most a ring holds.
+        capacity: usize,
+    },
 }
 
 /// Result type returned by `codehud-core`.

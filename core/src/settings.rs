@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::{Document, is_default},
-    controls::{KeyChord, PadBinding, PadButton},
+    controls::{Action, KeyChord, PadBinding, PadButton},
+    keys::{Key, Modifiers},
 };
 
 /// The settings as the user set them; read them through the getters on each group.
@@ -249,10 +250,14 @@ impl Controls {
     /// Open the HUD on the keyboard; Control+Option+Space by default, DESIGN.md's placeholder,
     /// which macOS also uses to switch input sources (M0.10).
     pub fn summon_keyboard(&self) -> KeyChord {
-        self.summon
-            .keyboard
-            .clone()
-            .unwrap_or_else(|| KeyChord::from_parts("space", true, true, false, false))
+        self.summon.keyboard.unwrap_or(KeyChord::new(
+            Key::Space,
+            Modifiers {
+                ctrl: true,
+                alt: true,
+                ..Modifiers::NONE
+            },
+        ))
     }
 
     /// Open Settings on a controller; the top face button by default (D047).
@@ -265,10 +270,89 @@ impl Controls {
     /// Open Settings on the keyboard; Command+comma on macOS and Control+comma elsewhere by
     /// default (D047).
     pub fn settings_keyboard(&self) -> KeyChord {
-        self.settings.keyboard.clone().unwrap_or_else(|| {
-            let on_mac = cfg!(target_os = "macos");
-            KeyChord::from_parts("comma", !on_mac, false, false, on_mac)
-        })
+        let on_mac = cfg!(target_os = "macos");
+        self.settings.keyboard.unwrap_or(KeyChord::new(
+            Key::Comma,
+            Modifiers {
+                ctrl: !on_mac,
+                meta: on_mac,
+                ..Modifiers::NONE
+            },
+        ))
+    }
+
+    /// `action`'s controller binding, the default when the user set none.
+    pub fn controller(&self, action: Action) -> PadBinding {
+        match action {
+            Action::Summon => self.summon_controller(),
+            Action::Settings => self.settings_controller(),
+        }
+    }
+
+    /// `action`'s keyboard chord, the default when the user set none.
+    pub fn keyboard(&self, action: Action) -> KeyChord {
+        match action {
+            Action::Summon => self.summon_keyboard(),
+            Action::Settings => self.settings_keyboard(),
+        }
+    }
+
+    /// Binds `action` to `binding` on the controller.
+    pub fn set_controller(&mut self, action: Action, binding: PadBinding) {
+        self.binding_mut(action).controller = Some(binding);
+    }
+
+    /// Binds `action` to `chord` on the keyboard.
+    pub fn set_keyboard(&mut self, action: Action, chord: KeyChord) {
+        self.binding_mut(action).keyboard = Some(chord);
+    }
+
+    /// The other action already on `button`, which binding `action` to it would clash with
+    /// (`settings.controls.conflict`).
+    pub fn controller_clash(&self, action: Action, button: PadButton) -> Option<Action> {
+        let other = action.other();
+        (self.controller(other).button == button).then_some(other)
+    }
+
+    /// The other action already on `chord`, which binding `action` to it would clash with.
+    pub fn keyboard_clash(&self, action: Action, chord: KeyChord) -> Option<Action> {
+        let other = action.other();
+        (self.keyboard(other) == chord).then_some(other)
+    }
+
+    /// Swaps the two actions' controller buttons; each keeps whether it is held.
+    pub fn swap_controller(&mut self) {
+        let summon = self.summon_controller();
+        let settings = self.settings_controller();
+        self.set_controller(
+            Action::Summon,
+            PadBinding {
+                button: settings.button,
+                ..summon
+            },
+        );
+        self.set_controller(
+            Action::Settings,
+            PadBinding {
+                button: summon.button,
+                ..settings
+            },
+        );
+    }
+
+    /// Swaps the two actions' keyboard chords.
+    pub fn swap_keyboard(&mut self) {
+        let summon = self.summon_keyboard();
+        let settings = self.settings_keyboard();
+        self.set_keyboard(Action::Summon, settings);
+        self.set_keyboard(Action::Settings, summon);
+    }
+
+    fn binding_mut(&mut self, action: Action) -> &mut Binding {
+        match action {
+            Action::Summon => &mut self.summon,
+            Action::Settings => &mut self.settings,
+        }
     }
 }
 
@@ -523,6 +607,51 @@ mod tests {
                 "{text}: {notice:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_controls_clash_names_the_other_action() {
+        let controls = Controls::default();
+        let summon = controls.summon_keyboard();
+
+        assert_eq!(
+            controls.controller_clash(Action::Summon, PadButton::FaceTop),
+            Some(Action::Settings)
+        );
+        assert_eq!(
+            controls.controller_clash(Action::Settings, PadButton::RightStick),
+            Some(Action::Summon)
+        );
+        assert_eq!(
+            controls.controller_clash(Action::Summon, PadButton::View),
+            None
+        );
+        assert_eq!(
+            controls.keyboard_clash(Action::Settings, summon),
+            Some(Action::Summon)
+        );
+        assert_eq!(controls.keyboard_clash(Action::Summon, summon), None);
+    }
+
+    #[test]
+    fn test_controls_swap_trades_buttons_and_keeps_holds() {
+        let mut controls = Controls::default();
+        let summon = controls.summon_keyboard();
+        let settings = controls.settings_keyboard();
+
+        controls.swap_controller();
+        controls.swap_keyboard();
+
+        assert_eq!(
+            controls.summon_controller(),
+            PadBinding::hold(PadButton::FaceTop)
+        );
+        assert_eq!(
+            controls.settings_controller(),
+            PadBinding::press(PadButton::RightStick)
+        );
+        assert_eq!(controls.summon_keyboard(), settings);
+        assert_eq!(controls.settings_keyboard(), summon);
     }
 
     #[test]
