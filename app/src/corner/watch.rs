@@ -1,0 +1,127 @@
+use codehud_core::corner::SystemLook;
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
+};
+use objc2_app_kit::{
+    NSApplicationDidChangeScreenParametersNotification, NSRunningApplication, NSWorkspace,
+    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSWorkspaceDidActivateApplicationNotification,
+};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSObject};
+use winit::event_loop::EventLoopProxy;
+
+use super::UserEvent;
+
+/// Something the system said changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Signal {
+    /// AppKit's screen parameters changed: a display was added, removed, rearranged or made
+    /// the main display, or its resolution changed.
+    Displays,
+    /// Reduce transparency or increase contrast changed.
+    SystemLook,
+    /// Another app came to the front.
+    Front,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and this class does not implement Drop.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "CodeHudCornerWatcher"]
+    #[ivars = EventLoopProxy<UserEvent>]
+    pub(super) struct Watcher;
+
+    impl Watcher {
+        #[unsafe(method(screensChanged:))]
+        fn screens_changed(&self, _notification: &NSNotification) {
+            self.send(Signal::Displays);
+        }
+
+        #[unsafe(method(displayOptionsChanged:))]
+        fn display_options_changed(&self, _notification: &NSNotification) {
+            self.send(Signal::SystemLook);
+        }
+
+        #[unsafe(method(appActivated:))]
+        fn app_activated(&self, _notification: &NSNotification) {
+            self.send(Signal::Front);
+        }
+    }
+);
+
+impl Watcher {
+    /// Starts watching AppKit's display changes and NSWorkspace's accessibility and app
+    /// activation notifications, each sent to the event loop as a [`Signal`]. The watcher must
+    /// live as long as the event loop.
+    pub(super) fn start(proxy: EventLoopProxy<UserEvent>, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(proxy);
+        // SAFETY: NSObject's `init` on a freshly allocated instance with its ivars set.
+        let watcher: Retained<Self> = unsafe { msg_send![super(this), init] };
+        let center = NSNotificationCenter::defaultCenter();
+        let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: the watcher answers each selector with one NSNotification argument, the names
+        // are AppKit constants valid for the life of the process, and the watcher outlives the
+        // registrations (it lives as long as the app, which is never deallocated).
+        unsafe {
+            center.addObserver_selector_name_object(
+                &watcher,
+                sel!(screensChanged:),
+                Some(NSApplicationDidChangeScreenParametersNotification),
+                None,
+            );
+            workspace.addObserver_selector_name_object(
+                &watcher,
+                sel!(displayOptionsChanged:),
+                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                None,
+            );
+            workspace.addObserver_selector_name_object(
+                &watcher,
+                sel!(appActivated:),
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+            );
+        }
+        watcher
+    }
+
+    fn send(&self, signal: Signal) {
+        let _ = self.ivars().send_event(UserEvent::Signal(signal));
+    }
+}
+
+/// The system's transparency and contrast settings; `glass` says whether this macOS has the
+/// glass.
+pub(super) fn system_look(glass: bool) -> SystemLook {
+    let workspace = NSWorkspace::sharedWorkspace();
+    SystemLook {
+        reduce_transparency: workspace.accessibilityDisplayShouldReduceTransparency(),
+        increase_contrast: workspace.accessibilityDisplayShouldIncreaseContrast(),
+        glass,
+    }
+}
+
+/// The frontmost app's process and name.
+pub(super) fn frontmost() -> Option<(u32, String)> {
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .and_then(|app| describe(&app))
+}
+
+/// The running app named `name`, ignoring letter case.
+pub(super) fn running_app(name: &str) -> Option<(u32, String)> {
+    NSWorkspace::sharedWorkspace()
+        .runningApplications()
+        .iter()
+        .filter_map(|app| describe(&app))
+        .find(|(_, app_name)| app_name.eq_ignore_ascii_case(name))
+}
+
+fn describe(app: &NSRunningApplication) -> Option<(u32, String)> {
+    let pid = u32::try_from(app.processIdentifier()).ok()?;
+    let name = app
+        .localizedName()
+        .map_or_else(String::new, |name| name.to_string());
+    Some((pid, name))
+}

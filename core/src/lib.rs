@@ -2,14 +2,16 @@
 //! that serves `codehud-hook` and the `codehud claude` relays, sends answers once their undo
 //! window has passed and streams sessions to the interface; bringing a chat's terminal forward;
 //! the installer that connects it to Claude Code; game detection behind a platform trait, with
-//! the overlay policy applied to every running game; and the files it reads: the settings, the
-//! games list, the stores' files and the built-in anti-cheat and not-a-game lists.
+//! the overlay policy applied to every running game; the corner window's platform trait and its
+//! rules, in [`corner`]; and the files it reads: the settings, the games list, the stores' files
+//! and the built-in anti-cheat and not-a-game lists.
 
 mod agents;
 mod answers;
 mod anti_cheat;
 mod config;
 mod controls;
+pub mod corner;
 #[cfg(unix)]
 mod engine;
 mod error;
@@ -27,6 +29,7 @@ mod test_support;
 pub use agents::{AgentEntry, AgentStatus, parse_agents, parse_version};
 pub use answers::{AnswerProblem, DEADLINE_MARGIN, UndoQueue, hook_output};
 pub use anti_cheat::{AntiCheatList, Product};
+pub use codehud_theme as theme;
 pub use config::{ConfigFile, Document, LoadNotice, Loaded, Migration, config_dir};
 pub use controls::{Action, KeyChord, PadBinding, PadButton};
 #[cfg(unix)]

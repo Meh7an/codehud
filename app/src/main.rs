@@ -1,7 +1,10 @@
 //! `codehud`, the CodeHUD app. `codehud claude [arguments]` runs Claude Code inside CodeHUD's
 //! relay, so the app can type free-text replies and send Esc; `codehud dev` is a console for
-//! answering chats before the HUD exists.
+//! answering chats before the HUD exists; `codehud corner` shows the corner window with a
+//! stand-in plate.
 
+#[cfg(target_os = "macos")]
+mod corner;
 #[cfg(unix)]
 mod dev;
 #[cfg(unix)]
@@ -15,8 +18,20 @@ fn main() -> anyhow::Result<ExitCode> {
     match command.as_ref().and_then(|command| command.to_str()) {
         Some("claude") => claude(args.collect()),
         Some("dev") => dev(),
+        Some("corner") => corner(),
         _ => Ok(ExitCode::SUCCESS),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn corner() -> anyhow::Result<ExitCode> {
+    corner::run()
+}
+
+/// The corner window comes to Windows with M6.1 and to Linux with M7.1 and M7.3.
+#[cfg(not(target_os = "macos"))]
+fn corner() -> anyhow::Result<ExitCode> {
+    anyhow::bail!("codehud corner runs only on macOS until the Windows and Linux corner windows")
 }
 
 #[cfg(unix)]
