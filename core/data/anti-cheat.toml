@@ -1,0 +1,76 @@
+# CodeHUD's built-in anti-cheat list, built into codehud-core (src/anti_cheat.rs).
+# Each product: `name` is shown in the Games list and the anti-cheat dialog; `files` are file
+# and folder names in a game's folder, lowercase, matched whole; `services` are service and
+# kernel driver names, lowercase, matched as prefixes; `source` says where the entry comes from;
+# `seen` lists games it was found in. Change the list here; no code change is needed.
+
+schema = 1
+
+[[product]]
+name = "Easy Anti-Cheat"
+files = [
+    "easyanticheat",
+    "easyanticheat_eos",
+    "easyanticheat_launcher.exe",
+    "easyanticheat_eos_setup.exe",
+    "start_protected_game.exe",
+]
+services = ["easyanticheat"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+seen = [
+    'Rocket League: Binaries\Win64\EasyAntiCheat (royal-pc, M0.9)',
+    "MARVEL Tokon (royal-pc, M0.9)",
+    "NBA 2K27 (royal-pc, M0.9)",
+]
+
+[[product]]
+name = "BattlEye"
+files = ["battleye", "beservice.exe", "beservice_x64.exe", "beclient.dll", "beclient_x64.dll"]
+services = ["beservice", "bedaisy"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+seen = ["GTA V Enhanced (royal-pc, M0.9; the matching file was not recorded)"]
+
+[[product]]
+name = "EA AntiCheat"
+files = ["eaanticheat.gameservicelauncher.exe", "eaanticheat.installer.exe"]
+services = ["eaanticheat"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+
+[[product]]
+name = "nProtect GameGuard"
+files = ["gameguard", "gamemon.des", "gamemon64.des", "npggnt.des"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+
+[[product]]
+name = "XIGNCODE3"
+files = ["xigncode", "x3.xem"]
+services = ["xhunter"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+
+[[product]]
+name = "mhyprot"
+files = ["mhyprot2.sys", "mhyprot3.sys"]
+services = ["mhyprot"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+
+[[product]]
+name = "PunkBuster"
+files = ["pnkbstra.exe", "pnkbstrb.exe"]
+services = ["pnkbstr"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+
+[[product]]
+name = "FACEIT"
+files = ["faceit"]
+services = ["faceit"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+
+[[product]]
+name = "Riot Vanguard"
+services = ["vgk", "vgc"]
+source = "M0.9 spike detector; not yet checked against a vendor source"
+
+[[product]]
+name = "ESEA"
+services = ["eseadriver"]
+source = "M0.9 spike detector; not yet checked against a vendor source"

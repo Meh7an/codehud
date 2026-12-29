@@ -1,8 +1,10 @@
 //! CodeHUD's design values as Rust constants, generated at build time from `design/tokens/` and
 //! `design/designs/`. [`tokens`] gives every value for one [`Theme`] and one [`DesignId`], with
 //! aliases resolved within the theme and the design's overrides applied; [`DESIGNS`] describes
-//! each design. Nothing here is typed by hand: change a value through the design wizard, and the
-//! next build picks it up.
+//! each design; [`text`] has one function per interface string in `design/content/`. Nothing here
+//! is typed by hand: change a value through the design wizard, and the next build picks it up.
+
+pub mod text;
 
 use core::time::Duration;
 

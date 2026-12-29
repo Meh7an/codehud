@@ -1,4 +1,4 @@
-//! Tests for the token generator in `build/`, which `build.rs` runs on `design/`.
+//! Tests for the token and strings generator in `build/`, which `build.rs` runs on `design/`.
 
 #[path = "../build/generator.rs"]
 mod generator;
@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use generator::{Error, Sources, generate, read_sources};
+use generator::{Error, Sources, generate, generate_strings, read_sources, read_strings};
 use serde_json::{Value, json};
 
 fn fixtures() -> PathBuf {
@@ -202,4 +202,128 @@ fn test_generate_plate_tokens_naming_no_group_fails() {
         json!("hud.missing");
     let error = failure(&sources);
     assert!(matches!(error, Error::InvalidDesign { .. }), "{error}");
+}
+
+fn strings(entries: Value) -> String {
+    generate_strings(&entries).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn message_failure(entries: Value) -> Error {
+    match generate_strings(&entries) {
+        Ok(_) => panic!("the generator accepted a broken message"),
+        Err(error) => error,
+    }
+}
+
+fn assert_message_fails(text: &str) {
+    let error = message_failure(json!({ "test.broken": text }));
+    assert!(
+        matches!(&error, Error::InvalidMessage { key, .. } if key == "test.broken"),
+        "{text}: {error}"
+    );
+}
+
+#[test]
+fn test_generate_strings_design_file_succeeds() {
+    let design_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../design");
+    let file = read_strings(&design_dir).unwrap_or_else(|error| panic!("{error}"));
+    let code = strings(file);
+    for expected in [
+        "pub fn badge_needs(count: u64) -> String",
+        "pub const fn status_needs() -> &'static str",
+        "pub fn anti_cheat_body(game: &str, anti_cheat: &str) -> String",
+        "pub fn spoken_sent(project: &str, view_button: &str) -> String",
+    ] {
+        assert!(
+            code.contains(expected),
+            "the generated code lacks `{expected}`"
+        );
+    }
+}
+
+#[test]
+fn test_generate_strings_follows_icu_apostrophes() {
+    let code = strings(json!({ "test.quotes": "Can't, '{x}', '}' and ''" }));
+    assert!(
+        code.contains("pub const fn test_quotes() -> &'static str {\n    \"Can't, {x}, } and '\""),
+        "{code}"
+    );
+}
+
+#[test]
+fn test_generate_strings_hash_is_literal_outside_plurals() {
+    let code = strings(json!({ "test.hash": "# {n, plural, other {# '#'}}" }));
+    assert!(code.contains("Piece::Text(\"# \")"), "{code}");
+    assert!(
+        code.contains("pieces: &[Piece::Count, Piece::Text(\" #\")]"),
+        "{code}"
+    );
+}
+
+#[test]
+fn test_generate_strings_orders_arguments_as_they_appear() {
+    let code = strings(json!({
+        "test.nested": "{count, plural, =0 {No {itemName}} one {# {itemName}} other {# {itemName}s}}"
+    }));
+    assert!(
+        code.contains("pub fn test_nested(count: u64, item_name: &str) -> String"),
+        "{code}"
+    );
+    assert!(code.contains("Selector::Exact(0)"), "{code}");
+    assert!(
+        code.contains("Selector::Category(PluralCategory::One)"),
+        "{code}"
+    );
+}
+
+#[test]
+fn test_generate_strings_broken_messages_fail() {
+    for text in [
+        "Hi {name",
+        "a } b",
+        "{}",
+        "{n, plural, one {x}}",
+        "{n, plural, one {a} one {b} other {c}}",
+        "{n, plural, lots {a} other {b}}",
+        "{n, plural, =x {a} other {b}}",
+        "{n, plural, offset:1 one {x} other {y}}",
+        "{n, plural, other {x}",
+        "{n, plural, other {x}} {n}",
+        "{gender, select, a {x} other {y}}",
+        "{Name}",
+        "'{oops",
+    ] {
+        assert_message_fails(text);
+    }
+}
+
+#[test]
+fn test_generate_strings_key_that_is_no_function_name_fails() {
+    let error = message_failure(json!({ "test.snake_case": "x" }));
+    assert!(
+        matches!(&error, Error::InvalidMessage { key, .. } if key == "test.snake_case"),
+        "{error}"
+    );
+}
+
+#[test]
+fn test_generate_strings_keys_with_one_function_name_fail() {
+    let error = message_failure(json!({ "a.bC": "x", "aB.c": "y" }));
+    assert!(
+        matches!(&error, Error::InvalidMessage { key, .. } if key == "aB.c"),
+        "{error}"
+    );
+}
+
+#[test]
+fn test_generate_strings_value_that_is_no_string_fails() {
+    let error = message_failure(json!({ "test.number": 7 }));
+    assert!(
+        matches!(&error, Error::InvalidMessage { key, .. } if key == "test.number"),
+        "{error}"
+    );
+    assert!(matches!(
+        message_failure(json!(["not", "an", "object"])),
+        Error::InvalidStrings { .. }
+    ));
 }

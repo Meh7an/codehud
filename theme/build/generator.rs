@@ -1,11 +1,13 @@
-//! Reads the design token files and generates `codehud-theme`'s Rust constants. `build.rs` runs
-//! it on `design/`; the generator tests include this file with `#[path]` and run it on fixtures.
+//! Reads the design token files and the strings file and generates `codehud-theme`'s Rust
+//! constants and string functions. `build.rs` runs it on `design/`; the generator tests include
+//! this file with `#[path]` and run it on fixtures.
 
 mod design;
 mod emit;
 mod flatten;
 mod names;
 mod resolve;
+mod strings;
 
 use std::{
     collections::BTreeMap,
@@ -15,12 +17,14 @@ use std::{
 
 use serde_json::Value;
 
+pub(crate) use self::strings::generate_strings;
 use self::{
     design::DesignMeta,
     flatten::{RawToken, TokenFile},
     resolve::{Resolved, Shape},
 };
 
+const STRINGS_FILE: &str = "content/strings.en.json";
 const TOKENS_FILE: &str = "tokens.json";
 const DARK_FILE: &str = "tokens.dark.json";
 const HIGH_CONTRAST_FILE: &str = "tokens.hc.json";
@@ -206,6 +210,20 @@ pub(crate) enum Error {
         /// How many are marked.
         count: usize,
     },
+    /// The strings file is not an object of strings.
+    #[error("content/strings.en.json {reason}")]
+    InvalidStrings {
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// A message in the strings file cannot become a function.
+    #[error("content/strings.en.json: `{key}` {reason}")]
+    InvalidMessage {
+        /// The message's key.
+        key: String,
+        /// What is wrong with it.
+        reason: String,
+    },
 }
 
 /// A theme: which override files stack on `tokens.json`, in order.
@@ -285,6 +303,14 @@ pub(crate) fn read_sources(design_dir: &Path) -> Result<Sources, Error> {
         high_contrast_light: read_json(&tokens_dir.join(HIGH_CONTRAST_LIGHT_FILE))?,
         designs,
     })
+}
+
+/// Reads `content/strings.en.json` from a design folder.
+///
+/// # Errors
+/// Returns [`Error::Read`] or [`Error::Json`] when the file cannot be read or parsed.
+pub(crate) fn read_strings(design_dir: &Path) -> Result<Value, Error> {
+    read_json(&design_dir.join(STRINGS_FILE))
 }
 
 /// Checks the token files and generates the Rust source of `codehud-theme`'s constants.

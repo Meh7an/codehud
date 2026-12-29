@@ -25,7 +25,34 @@ pub(crate) fn field_name(segment: &str) -> String {
     let name = segment.replace('-', "_");
     if name.starts_with(|first: char| first.is_ascii_digit()) {
         format!("_{name}")
-    } else if KEYWORDS.contains(&name.as_str()) {
+    } else {
+        unkeyword(name)
+    }
+}
+
+/// The snake_case name for a camelCase word, such as `show_inside` for `showInside`; `None`
+/// unless the word is ASCII letters and digits that start with a lowercase letter.
+pub(crate) fn snake_case(word: &str) -> Option<String> {
+    if !word.starts_with(|first: char| first.is_ascii_lowercase())
+        || !word
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    let mut name = String::new();
+    for character in word.chars() {
+        if character.is_ascii_uppercase() {
+            name.push('_');
+        }
+        name.push(character.to_ascii_lowercase());
+    }
+    Some(name)
+}
+
+/// `name` with an underscore after it when it is a keyword.
+pub(crate) fn unkeyword(name: String) -> String {
+    if KEYWORDS.contains(&name.as_str()) {
         format!("{name}_")
     } else {
         name
