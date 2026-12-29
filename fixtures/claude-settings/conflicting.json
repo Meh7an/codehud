@@ -1,0 +1,72 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/dev/Downloads/CodeHUD.app/Contents/MacOS/codehud-hook"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "lint-guard check"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/dev/Downloads/CodeHUD.app/Contents/MacOS/codehud-hook\""
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Applications/CodeHUD.app/Contents/MacOS/codehud-hook",
+            "args": [],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Applications/CodeHUD.app/Contents/MacOS/codehud-hook",
+            "args": [],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/notes-hook"
+          },
+          {
+            "type": "command",
+            "command": "C:\\Program Files\\CodeHUD\\CODEHUD-HOOK.EXE",
+            "args": [],
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}

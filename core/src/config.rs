@@ -198,10 +198,7 @@ impl<T: Document> ConfigFile<T> {
     }
 
     fn move_aside(&self) -> Result<PathBuf> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        let suffix = format!(".broken-{}", utc_stamp(now));
+        let suffix = format!(".broken-{}", utc_now_stamp());
         let mut target = with_suffix(&self.path, &suffix);
         let mut attempt = 1;
         while target.exists() {
@@ -332,10 +329,18 @@ fn collect_unknown(original: &Table, known: Option<&Table>, prefix: &str, found:
     }
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(suffix);
     path.with_file_name(name)
+}
+
+/// The current time as [`utc_stamp`] writes it.
+pub(crate) fn utc_now_stamp() -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    utc_stamp(now)
 }
 
 /// `YYYYMMDD-HHMMSS` in UTC for a time in seconds since 1970.

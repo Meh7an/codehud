@@ -1,5 +1,7 @@
 use std::{io, path::PathBuf};
 
+use crate::installer::{Block, Malformed};
+
 /// Errors returned by `codehud-core`.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -63,6 +65,41 @@ pub enum Error {
     NotWaiting {
         /// The question's id.
         question: u64,
+    },
+    /// Claude Code's settings file changed after the change was worked out, so nothing was
+    /// written; work it out again and show the new one.
+    #[error("{} changed after the change was shown, so nothing was written", .path.display())]
+    SettingsChanged {
+        /// The settings file.
+        path: PathBuf,
+    },
+    /// Claude Code's settings file cannot be read as its settings, so CodeHUD does not change it.
+    #[error("{} cannot be changed: {problem}", .path.display())]
+    SettingsMalformed {
+        /// The settings file.
+        path: PathBuf,
+        /// What is wrong with it.
+        problem: Malformed,
+    },
+    /// Claude Code would not run CodeHUD's hooks, so connecting would change nothing.
+    #[error("hooks cannot run: {block}")]
+    HooksBlocked {
+        /// What stops them.
+        block: Block,
+    },
+    /// The hook binary's path cannot go into the settings file.
+    #[error("the hook path {} {reason}", .path.display())]
+    HookPath {
+        /// The path.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+    /// The copy of the settings file read back differently from what was written.
+    #[error("the copy at {} does not match the settings file", .path.display())]
+    BackupMismatch {
+        /// The copy.
+        path: PathBuf,
     },
 }
 

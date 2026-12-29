@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | State | Locked |
-| Locked on | 2026-12-11; changed 2026-12-28 (M0.12, the in-game overlay, D042-D062) |
+| Locked on | 2026-12-11; changed 2026-12-28 (M0.12, the in-game overlay, D042-D062) and 2026-12-29 (M2.2, the connection's states, D063-D066) |
 | Skill version | 1.0.0 |
-| Produced by | wizard mode on Claude Code, with every option shown on a Claude Design canvas; change mode for M0.12 |
-| Decision log | `design/_archive/decision-log.yaml` (62 records, 30 active) |
+| Produced by | wizard mode on Claude Code, with every option shown on a Claude Design canvas; change mode for M0.12 and M2.2 |
+| Decision log | `design/_archive/decision-log.yaml` (66 records, 33 active) |
 | Visual reference | The design canvas: https://claude.ai/artifact/QVq4H7kJqBG3TC7GP25v5K (every option board and the eight interactive prototypes; board sources copied to `design/_archive/previews/`) |
 
 Load before designing or building anything in this project:
@@ -42,7 +42,7 @@ Precedence: the user's brief, then this spec, then the skill defaults. The hard 
 | Default corner is bottom right | Used in the S20 screens; no stage asked | No |
 | Hold-to-confirm takes 600 ms | Starting value at S20, to tune in testing | No |
 | Keyboard summon is Ctrl+Option+Space | Placeholder since S6; remappable in Settings. It is macOS's own input-source shortcut (M0.10), left out of M0.12 at the user's choice | No |
-| The exact change Setup makes to Claude Code's settings | The preview box shows a placeholder hook entry | No: see Content needed |
+| The exact change Setup makes to Claude Code's settings | Set by M2.2: one CodeHUD entry on each of 9 hook events in `~/.claude/settings.json`, exec form with `"args": []`; the hook path in the specs is a sample until packaging (M9.1) | Yes (M2.2, D063) |
 | Backup sound and rumble values (`backup-cue.*`) | Starting values at S16 (D059), to tune in M7.5 | No |
 | The Xbox Game Bar widget can host the HUD | Researched in M0.9, not built; its place in the backup order is a design, not a proven path | No: royal-pc runs decide |
 
@@ -67,6 +67,7 @@ Generated from the decision log; one row per active record. Superseded records s
 | S7 | Key screens, round 2 | setup window (now four steps); live reading panel for peeking; sidebar Settings window (now eight sections) | Transparent first run, one reading panel, room for the gallery and remapping | two-way | user, kept after D042 (D050) | 2026-12-28 |
 | S7 | Key screens, round 3 | Games step with two choice cards; Games section as one list that opens in place; anti-cheat dialog with the safe answer first | A clear choice, one list, a warning that defaults to safe | two-way | user (D051) | 2026-12-28 |
 | S7 | Key screens, round 4 | per-system steps in the game's row; backup chosen by itself (corner, Game Bar, second display, speech); the desktop corner and size in games unless the game has its own; Linux udev rule from the package; GNOME XWayland backup corner | Steps and reasons where the game is; one corner model everywhere | two-way | user (D052) | 2026-12-28 |
+| S7 | Key screens, round 5 | the Connect step's states in the change box (not valid JSON, file changed, blocked by policy, out of date, already connected); Disconnect in place in Settings › Connection, the change shown first | One layout for every state; the way out shows its change like the way in | two-way | user (D063) | 2026-12-29 |
 | S8 | Disclosure | disclosure.balanced | Every action one tilt away; slow path teaches the flick | two-way | user, kept after D042 (D053) | 2026-12-28 |
 | S9 | Style direction | Eight designs: Jelly orbit (default, fan, firm wobble), Half pie, Hive, Orbits, Bezel, Radar lock, Tactical HUD, Console panel | The user took the radial family and kept the two panel designs | two-way | user | 2026-12-11 |
 | S10 | Color | color.semantic-data, signal status | Color for status only, bright enough over any game | two-way | user | 2026-12-11 |
@@ -77,11 +78,13 @@ Generated from the decision log; one row per active record. Superseded records s
 | S14 | Imagery | Each game's own icon at 24 px in the Games list (a controller glyph when none is found); small flat drawn pictures on Setup's choice cards; none in the HUD | Games are told apart at a glance, from icons already on the computer | two-way | user (D056) | 2026-12-28 |
 | S15 | Motion | motion.c-friendly, firm springs and per-design signature moves | The firm jelly as one spring for the HUD | two-way | user, kept after D042 (D057) | 2026-12-28 |
 | S16 | Components | components.custom-kit-on-own-renderer, plus eight parts for games; the kit draws the anti-cheat dialog | One kit keeps every design's look, the warning included | one-way | user (D059) | 2026-12-28 |
+| S16 | Change preview box | removed lines start with - in the danger text color, added with + in done blue; the whole diff scrolls inside the box after 14 lines, and the box takes focus | The exact change stays readable and complete | two-way | user (D064) | 2026-12-29 |
 | S17 | Copy voice | voice.plain; 94 strings for games; the tray says "Show CodeHUD inside {game}" | Short full sentences that still say how to recover; a setting names its on state | two-way | user (D060) | 2026-12-28 |
+| S17 | Copy for the connection | 18 strings; the way out is "Disconnect CodeHUD" | The opposite of Setup's Connect step | two-way | user (D065) | 2026-12-29 |
 | S18 | Data visualization | skipped | No charts; counts and timers are text | two-way | auto, kept after D042 (D058) | 2026-12-28 |
 | S19 | Handoff | handoff.code-first | The repo is where the Rust build happens | two-way | user | 2026-12-11 |
 | S20 | App icon | 20A jelly and drops: flat, two tones; hub, bridge and orange drop at 24 px and below; tray idle one circle, needs you hub, bridge and drop | Carries the default design and the needs-you state into the Dock and the tray | two-way | user, kept after D042 (D061) | 2026-12-28 |
-| S20 | Lock | locked again after M0.12 | Checks run and passed; see Accessibility | n/a | user (D062) | 2026-12-28 |
+| S20 | Lock | locked again after M2.2 | Checks run and passed; see Accessibility | n/a | user (D066) | 2026-12-29 |
 
 "Kept after D012": D012 replaced D002 to add the two panel designs; the records that depended on D002 were re-recorded unchanged. "Kept after D042": M0.12 changed the scope (S4) to add the in-game overlay; the stages downstream of it were rerun and kept, with in-game notes in their values. Overrides the user waived by name: none.
 
@@ -144,8 +147,8 @@ Foundation: components.custom-kit-on-own-renderer, with AccessKit. Size ladder: 
 | Design gallery tile | eight designs | 150 wide | all but disabled | components.html, windows |
 | Button remap field | per action | 32 | default, pointer over, aimed, focused, pressed, working (waiting), error (clash), done | components.html, windows |
 | Setup steps | four steps: find, connect, try, games (D045) | label size | default, focused, working, error, done | components.html, windows |
-| Change preview box | settings diff | fluid | default, focused, error, done | components.html, windows |
-| Status banner | info, error, done; Linux input permission with its action (D052) | fluid | default, focused, working, error, done | components.html, windows |
+| Change preview box | settings diff: + added and - removed lines (danger text, D064), the backup line; about 14 lines show and the rest scrolls, the box takes focus; error state for a file CodeHUD can't change (D063) | fluid, 480 max | default, focused, error, done | components.html, windows |
+| Status banner | info, error, done; Linux input permission with its action (D052); the settings file changed after the preview (D063) | fluid | default, focused, working, error, done | components.html, windows |
 | Sidebar item | eight sections, Games after Controls (D047) | 32 | default, pointer over, aimed, focused, pressed, done (current) | components.html, windows |
 | Choice card | inside, outside (Setup step 4, D051) | 180 wide | default, pointer over, aimed, focused, pressed, done (picked) | components.html, windows |
 | Game row | closed, open with per-game settings, with a step, can't draw inside (D051, D052) | 48 high | default, pointer over, aimed, focused, pressed, disabled, working, error, done | components.html, windows |
@@ -174,8 +177,8 @@ States are the kit's nine (D036): default, pointer over, aimed, focused, pressed
 | Answering | screen.answer-card-with-context | `design/screens/hud.html` | question, permission prompt, sent with Undo, send failed; Comfortable, Compact, couch, high contrast over white |
 | Reading a result | screen.result-reading-panel | `design/screens/hud.html` | result; loading and error on the component sheet |
 | Peeking | screen.peek-live-reading-panel | `design/screens/hud.html` | live output with Jump to newest |
-| First run | screen.setup-window | `design/screens/windows.html` | found, not found, change preview, applying, apply failed, waiting for the test answer, done; light and dark |
-| Settings | screen.settings-sidebar | `design/screens/windows.html` | General, Design gallery, Controls with a clash, Voice without a microphone, Connection lost, Accessibility; light and dark |
+| First run | screen.setup-window, screen.connect-states-in-box | `design/screens/windows.html` | found, not found, change preview, applying, apply failed, out of date, file changed, not valid JSON, blocked by policy, already connected, waiting for the test answer, done; light and dark (D063) |
+| Settings | screen.settings-sidebar, screen.disconnect-in-place | `design/screens/windows.html` | General, Design gallery, Controls with a clash, Voice without a microphone, Connection lost, Connection connected, before disconnecting and disconnected (D063), Accessibility; light and dark |
 | First run, Games step | screen.setup-games-choice-cards | `design/screens/windows.html` | nothing picked, Linux input capture, done; light and dark (D051) |
 | Settings, Games | screen.games-one-list-in-place, screen.steps-in-game-row, screen.anticheat-dialog | `design/screens/windows.html` | the game in front open, a macOS step, the anti-cheat dialog, Linux without input capture; light and dark (D051, D052) |
 | Settings ring in a game | screen.ingame-desktop-corner-per-game | `design/screens/hud.html` | the game first, per-game items, tone recipe (D047, D052, D055) |
@@ -209,13 +212,14 @@ The eight designs draw the HUD screens their own way; the canvas prototypes are 
   8. Onboarding line: "CodeHUD reads your chats and sends your answers back. Here is the change it makes, before it makes it."
   9. Loading text: "Loading the result"
   10. Success message: "You're set. Answers you send from the corner go straight to Claude Code."
-- Lint: `copy_lint.py` on all 223 strings (129 at the lock, 94 added in M0.12), 0 errors, 0 warnings.
+- Lint: `copy_lint.py` on all 243 strings (the file held 225 before M2.2, though this line said 223; 18 added in M2.2), 0 errors, 0 warnings.
 
 ### Content needed
 
 | Placeholder | Where it appears | Owner | Status |
 |---|---|---|---|
-| The exact change Setup makes to Claude Code's settings (the preview shows a placeholder hook entry) | Setup, Connect step; change preview box | The milestone that builds the Claude Code connection | Open |
+| The exact change Setup makes to Claude Code's settings | Setup, Connect step; change preview box | M2.2 | Settled (D063): the specs show the real entry with a sample hook path |
+| Where `codehud-hook` is installed on each system (the path the settings point at) | Change preview box, Settings › Connection | Packaging (M9.1) | Open; the specs show `/Applications/CodeHUD.app/Contents/MacOS/codehud-hook` as a sample |
 | App icon production files: layered Icon Composer file for macOS, ICO 16 to 256 with unplated forms, Linux PNG set, tray PNGs, all exported from the SVG sources in `design/assets/app-icon/` | App bundle, tray | Build milestone for packaging | Open |
 | Sample project names, questions and output in specs (api-server, web-app, Redis) | All spec pages | Sample data only; never shipped | Labelled sample |
 | Sample game names in specs (Hades, Geometry Dash, Rocket League, Moonlight, Super Hexagon) and the grey sample game icon | Games screens and components | Sample data only; real names come from the user's own games | Labelled sample |
@@ -241,6 +245,7 @@ Skipped (D039): CodeHUD shows no charts; counts and timers are text. If usage hi
 - Checks run at lock: contrast on 71 semantic pairs (all pass); `lint_ui.py` on the component sheet and screens (0 errors, 0 warnings); `copy_lint.py` on 129 strings (0 errors, 0 warnings); renders of every page in headless Chrome; a separate evaluator over four rounds (final scores 4 of 5 on all six rubric axes, accepted); restraint pass (removed the glass saturation boost); `check_spec.py` (pass).
 - Fixed during verification: dark tertiary text (4.15:1 on glass over white, now 5.05:1); the focus ring resolving to the light value inside dark sections (focus and icon aliases now repeat in every theme file).
 - Checks run for M0.12 (2026-12-28): contrast on 31 new pairs (all pass; APCA advisory under Lc 60 on the danger button, 49.9, and the aimed settings ring item, 50.8); `copy_lint.py` on all 223 strings (0 errors, 0 warnings); `lint_ui.py` on the component sheet and both screen pages (0 errors, 0 warnings); `check_spec.py` (pass); every new frame and row looked at in the desktop app's browser pane, with the token values injected because the pane cannot load the pages' relative stylesheet. Fixed: the hint bar over the aimed label in the settings ring frame, switches shrinking in long setting rows, secondary buttons vanishing on sunken panels in the light theme. Not run: a separate evaluator and headless Chrome renders. Anti-cheat: the warning is a kit dialog with the alert role and the safe button focused; Escape and Return keep the game outside.
+- Checks run for M2.2 (2026-12-29): contrast on 6 new pairs (removed, added and muted diff lines on the sunken box, light and dark; all pass, removed lines 4.63:1 light and 9.64:1 dark); `copy_lint.py` on all 243 strings (0 errors, 0 warnings); `lint_ui.py` on the component sheet and the windows page (0 errors, 0 warnings); `check_spec.py` (pass); every new frame looked at in the browser pane with the token values injected. Fixed: the change box and its buttons ran past the Settings window's right edge (the sidebar grid's content column now shrinks, and the box is at most the column's width). Not run: a separate evaluator and headless Chrome renders.
 - Not run, carried into the build: keyboard and controller operation, screen-reader output, 200% text scaling and frame time with glass over games all need the running app; the spec pages are references, not the product.
 
 ## Handoff
@@ -259,4 +264,5 @@ Skipped (D039): CodeHUD shows no charts; counts and timers are text. If usage hi
 | 2026-12-11 | Dark tertiary text moved to #a0a8b5 | Failed 4.5:1 on glass over white (4.15:1) | D041 |
 | 2026-12-11 | Glass saturation boost removed | Restraint pass | D041 |
 | 2026-12-11 | Specs revised after the separate evaluator: Jelly orbit drops and bridge in the HUD screens, hold moved to Always allow, remap clash on the right row, real hooks format in the setup preview, neutral Listening and hold colors, 24px Undo, four corner sizes, distinct gallery previews, sample-data labels | Evaluator scored Philosophy, Hierarchy and Execution 3 of 5 | D041 |
+| 2026-12-29 | M2.2, the connection's states: the Connect step's states in the change box, Disconnect in place in Settings › Connection, removed lines and a scrolling full diff in the change preview box, the real hook entry in the specs, 18 strings | The hook installer (M2.2) needed states the design left open | D063-D066 |
 | 2026-12-28 | M0.12, the in-game overlay: scope adds drawing inside games with opt-in, exclusions, anti-cheat protection and the backup, with per-game settings; Setup step 4, Games; backup answering with View; the settings ring knows the game in front; Games section, per-system steps, the anti-cheat dialog, backup order, in-game corner and size; game icons; eight components; 94 strings; backup-cue tokens; Linux udev rule and GNOME XWayland corner settled | The roadmap's design change after the in-game spikes M0.8 to M0.11 (Windows facts provisional until M0.9's royal-pc runs) | D042-D062 |
