@@ -15,8 +15,7 @@ use std::{mem, process::ExitCode, sync::Arc, time::Instant};
 
 use anyhow::Context;
 use codehud_core::{
-    ConfigFile, Document, GamesList, InputEvent, LoadNotice, Settings, config_dir,
-    tray::TrayAction,
+    ConfigFile, Document, GamesList, InputEvent, LoadNotice, Settings, config_dir, tray::TrayAction,
 };
 use global_hotkey::GlobalHotKeyEvent;
 use winit::{
