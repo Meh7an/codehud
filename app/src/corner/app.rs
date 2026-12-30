@@ -97,7 +97,13 @@ impl CornerApp {
         let stand_in = StandIn::new(corner.plate_view(), corner.window().inner_size())?;
         self.log(stand_in.report());
         self.click_through = corner.set_click_through(false);
-        let watcher = Watcher::start(self.proxy.clone(), mtm);
+        let proxy = self.proxy.clone();
+        let watcher = Watcher::start(
+            move |signal| {
+                let _ = proxy.send_event(UserEvent::Signal(signal));
+            },
+            mtm,
+        );
         self.front_app = watch::frontmost();
         self.open = Some(Open {
             corner,
@@ -331,7 +337,7 @@ impl CornerApp {
 
 /// The placement the settings ask for and the stand-in plate's size: the open ring's square
 /// with the rim around it.
-fn layout(settings: &Settings, look: &Look) -> (Placement, Size) {
+pub(crate) fn layout(settings: &Settings, look: &Look) -> (Placement, Size) {
     let tokens = theme::tokens(look.theme, settings.general.design());
     let side = ring_square(settings.general.density(), tokens) + 2.0 * look.plate.rim_width;
     let content = Size {

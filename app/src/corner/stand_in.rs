@@ -17,7 +17,7 @@ const UNIFORM_FLOATS: usize = 20;
 
 /// Draws one plate filling the window, the stand-in for the HUD until M4.1's renderer: wgpu on
 /// Metal into the panel's plate view, with an alpha mode Core Animation composites.
-pub(super) struct StandIn {
+pub(crate) struct StandIn {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -31,7 +31,7 @@ pub(super) struct StandIn {
 
 /// What one frame did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Frame {
+pub(crate) enum Frame {
     /// The plate was drawn and presented.
     Drawn,
     /// The window is not visible; it draws once it is.
@@ -48,7 +48,7 @@ impl StandIn {
     ///
     /// # Errors
     /// Fails when no adapter, device or compositing alpha mode is available.
-    pub(super) fn new(view: Retained<NSView>, size: PhysicalSize<u32>) -> Result<Self> {
+    pub(crate) fn new(view: Retained<NSView>, size: PhysicalSize<u32>) -> Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let target = wgpu::SurfaceTargetUnsafe::RawHandle {
             raw_display_handle: Some(RawDisplayHandle::AppKit(AppKitDisplayHandle::new())),
@@ -196,12 +196,12 @@ impl StandIn {
     }
 
     /// The adapter and surface setup chosen, for the dev command's log.
-    pub(super) fn report(&self) -> &str {
+    pub(crate) fn report(&self) -> &str {
         &self.report
     }
 
     /// Fits the surface to the window's new size in pixels.
-    pub(super) fn resize(&mut self, size: PhysicalSize<u32>) {
+    pub(crate) fn resize(&mut self, size: PhysicalSize<u32>) {
         let width = size.width.max(1);
         let height = size.height.max(1);
         if (width, height) != (self.config.width, self.config.height) {
@@ -216,7 +216,7 @@ impl StandIn {
     ///
     /// # Errors
     /// Fails on a surface validation error.
-    pub(super) fn draw(&mut self, plate: &PlateStyle, scale: f64) -> Result<Frame> {
+    pub(crate) fn draw(&mut self, plate: &PlateStyle, scale: f64) -> Result<Frame> {
         let texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,

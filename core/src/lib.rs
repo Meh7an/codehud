@@ -3,7 +3,7 @@
 //! window has passed and streams sessions to the interface; bringing a chat's terminal forward;
 //! the installer that connects it to Claude Code; game detection behind a platform trait, with
 //! the overlay policy applied to every running game; the corner window's platform trait and its
-//! rules, in [`corner`]; and the files it reads: the settings, the games list, the stores' files
+//! rules, in [`corner`]; the tray's icon and menu, in [`tray`]; and the files it reads: the settings, the games list, the stores' files
 //! and the built-in anti-cheat and not-a-game lists.
 
 mod agents;
@@ -25,6 +25,7 @@ mod settings;
 mod terminal;
 #[cfg(test)]
 mod test_support;
+pub mod tray;
 
 pub use agents::{AgentEntry, AgentStatus, parse_agents, parse_version};
 pub use answers::{AnswerProblem, DEADLINE_MARGIN, UndoQueue, hook_output};
@@ -52,8 +53,8 @@ pub use input::{
 };
 pub use installer::{
     Block, Change, ChangeKind, DiffLine, EVENT_TIMEOUT_SECS, HOOK_EVENTS, Hunk, InstallPaths,
-    Installer, LineKind, Malformed, PERMISSION_TIMEOUT_SECS, Plan, State, default_hook_path,
-    display_path,
+    Installer, LineKind, Malformed, PERMISSION_TIMEOUT_SECS, Plan, PolicySource, State,
+    default_hook_path, display_path,
 };
 pub use keys::{Key, Modifiers};
 pub use sessions::{Outcome, Registry};

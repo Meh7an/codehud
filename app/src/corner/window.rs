@@ -30,7 +30,7 @@ enum Activation {
 /// The corner window on macOS: winit's window as a non-activating panel (M0.4), glass views
 /// behind its plates and a view on top for wgpu, placed on the main display.
 #[derive(Debug)]
-pub(super) struct MacCornerWindow {
+pub(crate) struct MacCornerWindow {
     window: Window,
     panel: Panel,
     glass: Glass,
@@ -52,7 +52,7 @@ impl MacCornerWindow {
     /// # Errors
     /// Fails off the main thread, when winit cannot create the window, or when the panel
     /// cannot adopt it.
-    pub(super) fn open(
+    pub(crate) fn open(
         event_loop: &ActiveEventLoop,
         placement: Placement,
         content: Size,
@@ -92,27 +92,27 @@ impl MacCornerWindow {
     }
 
     /// The winit window, for its id, size and scale factor.
-    pub(super) fn window(&self) -> &Window {
+    pub(crate) fn window(&self) -> &Window {
         &self.window
     }
 
     /// The view the stand-in plate draws into.
-    pub(super) fn plate_view(&self) -> Retained<NSView> {
+    pub(crate) fn plate_view(&self) -> Retained<NSView> {
         self.panel.retained_plate()
     }
 
     /// Whether this macOS has the glass.
-    pub(super) fn has_glass(&self) -> bool {
+    pub(crate) fn has_glass(&self) -> bool {
         self.glass.is_available()
     }
 
     /// The presence last asked for.
-    pub(super) fn presence(&self) -> Option<Presence> {
+    pub(crate) fn presence(&self) -> Option<Presence> {
         self.presence
     }
 
     /// The window's state, for the dev command's `info`.
-    pub(super) fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let frame = self.frame.map_or_else(
             || "not placed (no display)".to_owned(),
             |frame| {
@@ -140,7 +140,7 @@ impl MacCornerWindow {
     }
 
     /// Every display's frame and visible frame, the main one marked, for the dev command.
-    pub(super) fn describe_displays(&self) -> String {
+    pub(crate) fn describe_displays(&self) -> String {
         let rect = |rect: Rect| {
             format!(
                 "({:.0}, {:.0}) {:.0}x{:.0}",

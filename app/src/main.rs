@@ -1,12 +1,18 @@
-//! `codehud`, the CodeHUD app. `codehud claude [arguments]` runs Claude Code inside CodeHUD's
-//! relay, so the app can type free-text replies and send Esc; `codehud dev` is a console for
-//! answering chats before the HUD exists; `codehud corner` shows the corner window with a
-//! stand-in plate.
+//! `codehud`, the CodeHUD app. With no command it runs the app (macOS so far): the sessions
+//! engine, the tray icon, the controller and the keyboard summon. `codehud claude [arguments]`
+//! runs Claude Code inside CodeHUD's relay, so the app can type free-text replies and send Esc;
+//! `codehud dev` is a console for answering chats before the HUD exists; `codehud corner` shows
+//! the corner window with a stand-in plate; `codehud login` turns starting at login on or off
+//! from inside an app bundle; `codehud --version` prints the version.
 
 #[cfg(target_os = "macos")]
 mod corner;
 #[cfg(unix)]
 mod dev;
+#[cfg(target_os = "macos")]
+mod hud;
+#[cfg(target_os = "macos")]
+mod login;
 #[cfg(unix)]
 mod relay;
 
@@ -19,8 +25,36 @@ fn main() -> anyhow::Result<ExitCode> {
         Some("claude") => claude(args.collect()),
         Some("dev") => dev(),
         Some("corner") => corner(),
+        Some("login") => login(&args.collect::<Vec<_>>()),
+        Some("--version") => {
+            println!("codehud {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        None => app(),
         _ => Ok(ExitCode::SUCCESS),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn app() -> anyhow::Result<ExitCode> {
+    hud::run()
+}
+
+/// The app comes to Windows with M6.1 and to Linux with M7.1.
+#[cfg(not(target_os = "macos"))]
+fn app() -> anyhow::Result<ExitCode> {
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(target_os = "macos")]
+fn login(args: &[OsString]) -> anyhow::Result<ExitCode> {
+    login::run(args)
+}
+
+/// Starting at login comes to Windows with M6.1 and to Linux with M7.1.
+#[cfg(not(target_os = "macos"))]
+fn login(_args: &[OsString]) -> anyhow::Result<ExitCode> {
+    anyhow::bail!("codehud login runs only on macOS until the Windows and Linux platform layers")
 }
 
 #[cfg(target_os = "macos")]

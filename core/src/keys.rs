@@ -23,6 +23,13 @@ macro_rules! keys {
                     $(Key::$variant => $name,)+
                 }
             }
+
+            /// The key's W3C UI Events `code` value, such as `Space` or `PageUp`.
+            pub const fn code(self) -> &'static str {
+                match self {
+                    $(Key::$variant => $code,)+
+                }
+            }
         }
     };
 }
@@ -233,6 +240,23 @@ mod tests {
             assert_eq!(Key::from_name(name), None, "{name}");
         }
         assert_eq!(Key::from_name("page_up"), Some(Key::PageUp));
+    }
+
+    #[test]
+    fn test_key_code_is_the_w3c_value() {
+        assert_eq!(Key::A.code(), "KeyA");
+        assert_eq!(Key::Space.code(), "Space");
+        assert_eq!(Key::PageUp.code(), "PageUp");
+        assert_eq!(Key::Numpad9.code(), "Numpad9");
+        for (index, key) in Key::ALL.iter().enumerate() {
+            assert!(
+                Key::ALL[index + 1..]
+                    .iter()
+                    .all(|other| other.code() != key.code()),
+                "{} twice",
+                key.code()
+            );
+        }
     }
 
     #[test]

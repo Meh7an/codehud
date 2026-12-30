@@ -247,14 +247,13 @@ impl Controls {
             .unwrap_or(PadBinding::hold(PadButton::RightStick))
     }
 
-    /// Open the HUD on the keyboard; Control+Option+Space by default, DESIGN.md's placeholder,
-    /// which macOS also uses to switch input sources (M0.10).
+    /// Open the HUD on the keyboard; Control+Shift+Space by default on every system (D069).
     pub fn summon_keyboard(&self) -> KeyChord {
         self.summon.keyboard.unwrap_or(KeyChord::new(
             Key::Space,
             Modifiers {
                 ctrl: true,
-                alt: true,
+                shift: true,
                 ..Modifiers::NONE
             },
         ))
@@ -525,7 +524,7 @@ mod tests {
         );
         assert_eq!(
             settings.controls.summon_keyboard().to_string(),
-            "ctrl+alt+space"
+            "ctrl+shift+space"
         );
         assert_eq!(
             settings.controls.settings_controller(),

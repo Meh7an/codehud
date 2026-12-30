@@ -6,9 +6,9 @@
 mod app;
 mod glass;
 mod panel;
-mod stand_in;
-mod watch;
-mod window;
+pub(crate) mod stand_in;
+pub(crate) mod watch;
+pub(crate) mod window;
 
 use std::{
     io::{self, BufRead},
@@ -24,6 +24,7 @@ use winit::{
     platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS},
 };
 
+pub(crate) use self::app::layout;
 use self::{app::CornerApp, watch::Signal};
 
 const HELP: &str = "\

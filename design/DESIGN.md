@@ -5,10 +5,10 @@
 | Field | Value |
 |---|---|
 | State | Locked |
-| Locked on | 2026-12-11; changed 2026-12-28 (M0.12, the in-game overlay, D042-D062), 2026-12-29 (M2.2, the connection's states, D063-D066) and 2026-12-29 (M2.4, stick thresholds, D067-D068) |
+| Locked on | 2026-12-11; changed 2026-12-28 (M0.12, the in-game overlay, D042-D062), 2026-12-29 (M2.2, the connection's states, D063-D066), 2026-12-29 (M2.4, stick thresholds, D067-D068) and 2026-12-30 (M3.2, the keyboard summon and the bundle and tray strings, D069-D071) |
 | Skill version | 1.0.0 |
-| Produced by | wizard mode on Claude Code, with every option shown on a Claude Design canvas; change mode for M0.12, M2.2 and M2.4 |
-| Decision log | `design/_archive/decision-log.yaml` (68 records, 34 active) |
+| Produced by | wizard mode on Claude Code, with every option shown on a Claude Design canvas; change mode for M0.12, M2.2, M2.4 and M3.2 |
+| Decision log | `design/_archive/decision-log.yaml` (71 records, 36 active) |
 | Visual reference | The design canvas: https://claude.ai/artifact/QVq4H7kJqBG3TC7GP25v5K (every option board and the eight interactive prototypes; board sources copied to `design/_archive/previews/`); M2.4's stick boards 18-20: https://claude.ai/artifact/DF8uGvsK362weTcvqzcAjv |
 
 Load before designing or building anything in this project:
@@ -41,7 +41,7 @@ Precedence: the user's brief, then this spec, then the skill defaults. The hard 
 | The job and audience wording in S1 | Recorded from the brief; not corrected | Not corrected |
 | Default corner is bottom right | Used in the S20 screens; no stage asked | No |
 | Hold-to-confirm takes 600 ms | Starting value at S20, to tune in testing | No |
-| Keyboard summon is Ctrl+Option+Space | Placeholder since S6; remappable in Settings. It is macOS's own input-source shortcut (M0.10), left out of M0.12 at the user's choice | No |
+| Keyboard summon is Control+Shift+Space | Picked at M3.2 (D069), replacing the Control+Option+Space placeholder, which is macOS's own input-source shortcut (M0.10); remappable in Settings; clashes on Windows and Linux to recheck in M6.1 and M7.1 | Yes (M3.2, D069) |
 | The exact change Setup makes to Claude Code's settings | Set by M2.2: one CodeHUD entry on each of 9 hook events in `~/.claude/settings.json`, exec form with `"args": []`; the hook path in the specs is a sample until packaging (M9.1) | Yes (M2.2, D063) |
 | Backup sound and rumble values (`backup-cue.*`) | Starting values at S16 (D059), to tune in M7.5 | No |
 | Stick values: dead zone 0.30, outer ring at 0.90 (back to the fan under 0.80), release grace 60 ms | Picked at M2.4 (D067) from M0.5's click noise; the order of R3's release and the stick's spring-back was never measured, so the grace is a starting value to tune with a real controller in M3.2 | No |
@@ -63,6 +63,7 @@ Generated from the decision log; one row per active record. Superseded records s
 | S5 | Choosing games in Setup | A fourth step, Games: inside or outside, neither picked; Linux then asks for input capture | Its own consent, after the HUD has been seen working | two-way | user (D045) | 2026-12-28 |
 | S5 | Answering from the backup | Hold View, oldest question first; spoken answers while aiming; releasing View sends | No R3 press reaches the game; one question at a time suits answering by ear | two-way | user (D046) | 2026-12-28 |
 | S5 | Stick thresholds | Dead zone 0.30 of full tilt (readings clamped to 1); the outer ring at 0.90, back to the fan under 0.80; a release up to 60 ms after the stick sprang back keeps its aim; a tilt held when the opener goes down aims nothing until it passes through the dead zone | Above every R3 click reading in M0.5; the outer ring only at full tilt, without flicker at the line; fast flicks keep their aim | two-way | user (D067) | 2026-12-29 |
+| S5 | Keyboard summon | Control+Shift+Space on every system, remappable | None of Apple's Space shortcuts; no Option, so it types nothing and leaves VoiceOver's keys alone; JetBrains and VS Code use it inside the editor | two-way | user (D069) | 2026-12-30 |
 | S6 | Navigation | Chats-only ring; Settings on the top face button (X on Nintendo); Cmd or Ctrl comma; with a game in front the settings ring knows the game; Games section after Controls; a game section in the tray | One level, values change in place; a covered minimap is fixed without leaving the game | one-way | user (D047) | 2026-12-28 |
 | S6 | Button glyphs | Follow the device in use: keyboard, Xbox, PlayStation, Nintendo; View joins as the backup opener | User request | two-way | user, kept after D042 (D048) | 2026-12-28 |
 | S7 | Key screens, round 1 | at rest badge and ticker; answering card with context; result reading panel; drawn inside games too | Name the question, never approve blind, read without leaving the game | two-way | user, kept after D042 (D049) | 2026-12-28 |
@@ -83,10 +84,11 @@ Generated from the decision log; one row per active record. Superseded records s
 | S16 | Change preview box | removed lines start with - in the danger text color, added with + in done blue; the whole diff scrolls inside the box after 14 lines, and the box takes focus | The exact change stays readable and complete | two-way | user (D064) | 2026-12-29 |
 | S17 | Copy voice | voice.plain; 94 strings for games; the tray says "Show CodeHUD inside {game}" | Short full sentences that still say how to recover; a setting names its on state | two-way | user (D060) | 2026-12-28 |
 | S17 | Copy for the connection | 18 strings; the way out is "Disconnect CodeHUD" | The opposite of Setup's Connect step | two-way | user (D065) | 2026-12-29 |
+| S17 | Copy for the app bundle and the tray icon | 4 strings: microphone and Automation usage text that names the benefit and the privacy fact; the tray icon reads "CodeHUD", or "CodeHUD, 2 chats need you" | Prompts people can say yes to knowingly; the needs-you state reaches screen readers as text | two-way | user (D070) | 2026-12-30 |
 | S18 | Data visualization | skipped | No charts; counts and timers are text | two-way | auto, kept after D042 (D058) | 2026-12-28 |
 | S19 | Handoff | handoff.code-first | The repo is where the Rust build happens | two-way | user | 2026-12-11 |
 | S20 | App icon | 20A jelly and drops: flat, two tones; hub, bridge and orange drop at 24 px and below; tray idle one circle, needs you hub, bridge and drop | Carries the default design and the needs-you state into the Dock and the tray | two-way | user, kept after D042 (D061) | 2026-12-28 |
-| S20 | Lock | locked again after M2.4 | Checks run and passed; see Accessibility | n/a | user (D068) | 2026-12-29 |
+| S20 | Lock | locked again after M3.2 | Checks run and passed; see Accessibility | n/a | user (D071) | 2026-12-30 |
 
 "Kept after D012": D012 replaced D002 to add the two panel designs; the records that depended on D002 were re-recorded unchanged. "Kept after D042": M0.12 changed the scope (S4) to add the in-game overlay; the stages downstream of it were rerun and kept, with in-game notes in their values. Overrides the user waived by name: none.
 
@@ -166,7 +168,7 @@ States are the kit's nine (D036): default, pointer over, aimed, focused, pressed
 ## Patterns
 
 - Navigation (S6): a chats-only ring, oldest waiting first, eight in the fan and chats 9 to 16 on an outer ring by full tilt; inside a chat, its answers and Other (answer depth 2). Settings: the top face button while the HUD is open, a violet ring of Quiet mode, Design, Corner and size, Controls and Rumble, values changing in place; the Settings window for mouse users. The top button passes to the game while the HUD is closed.
-- Flow (S5): hold the right-stick button, aim, release on a chat to open it, click the stick on an answer to send. One commit point; a centered release cancels or goes back; Always allow, Interrupt and Archive need a hold (Allow once sends on the click); every sent answer can be undone for 2 s. Keyboard: arrows or number keys, Return sends, Escape goes back, typing opens Other.
+- Flow (S5): hold the right-stick button, aim, release on a chat to open it, click the stick on an answer to send. One commit point; a centered release cancels or goes back; Always allow, Interrupt and Archive need a hold (Allow once sends on the click); every sent answer can be undone for 2 s. Keyboard: Control+Shift+Space opens the HUD (D069), arrows or number keys, Return sends, Escape goes back, typing opens Other.
 - Games (D042, D047): with a game in front, the settings ring's first item is the game (Inside or Backup), and Quiet mode, Corner and size and Controls set that game's own values, named with it; Design and Rumble stay global; backup kind is set in Settings › Games. Away from games the ring sets the defaults. Including an anti-cheat game happens only in the Settings window, after the dialog. The tray shows "Show CodeHUD inside {game}" and "{game} settings" for the game in front. Excluding a running game takes effect at once where CodeHUD can leave safely, otherwise at the next start; including takes effect at the next start where CodeHUD can't join a running game (macOS, Linux).
 - Opt-in (D045): Setup step 4 asks once, neither answer picked; off until yes. Linux then asks for input capture (a packaged udev rule; an AppImage or tarball asks for the password once).
 - Backup (D046, D052): wherever CodeHUD doesn't draw inside a game (opt-in off, excluded, anti-cheat, can't draw inside), it uses the best backup that shows, in order: the corner window where the system shows it over the game (GNOME through XWayland), the Xbox Game Bar widget in Windows exclusive full screen (provisional), a second display, then speech, sound and rumble. Backup kind per game overrides the order. Every press also reaches the game there, so the opener is View: hold it to open on the oldest waiting question, aim with the right stick (each answer is spoken, with a tick), release View to send; the 2 s undo is "Hold View to undo". Speech joins only when nothing can be drawn, or with Always speak questions on. One ticker line per game says why it runs on the backup.
@@ -215,7 +217,8 @@ The eight designs draw the HUD screens their own way; the canvas prototypes are 
   8. Onboarding line: "CodeHUD reads your chats and sends your answers back. Here is the change it makes, before it makes it."
   9. Loading text: "Loading the result"
   10. Success message: "You're set. Answers you send from the corner go straight to Claude Code."
-- Lint: `copy_lint.py` on all 243 strings (the file held 225 before M2.2, though this line said 223; 18 added in M2.2), 0 errors, 0 warnings.
+- Lint: `copy_lint.py` on all 247 strings (the file held 225 before M2.2, though this line said 223; 18 added in M2.2, 4 in M3.2), 0 errors, 0 warnings.
+- System text (D070): the app bundle's Info.plist takes its microphone and Automation usage text from `bundle.microphoneUsage` and `bundle.automationUsage`; the tray icon's accessible name and tooltip are `tray.name`, or `tray.needsYou` with the number of chats that need you.
 
 ### Content needed
 
@@ -243,13 +246,14 @@ Skipped (D039): CodeHUD shows no charts; counts and timers are text. If usage hi
 - Targets: 24px minimum for the mouse in the tray and windows; HUD targets are stick-aimed and scale with density and couch size.
 - Focus: 2px ring at 2px offset with a dark halo (`focus.ring.*`); the aimed state is the strongest highlight.
 - High-contrast theme: yes (`tokens.hc.json`, `tokens.hc.light.json`, `tokens.a11y.css`); reduced motion: every move becomes a 160 ms fade; motion off: no motion; reduced transparency: glass becomes the solid tone recipe.
-- Screen readers: AccessKit on every platform; every icon-only control has a name.
+- Screen readers: AccessKit on every platform; every icon-only control has a name; the tray icon's name carries the needs-you count (D070).
 - Accepted exceptions: none.
 - Checks run at lock: contrast on 71 semantic pairs (all pass); `lint_ui.py` on the component sheet and screens (0 errors, 0 warnings); `copy_lint.py` on 129 strings (0 errors, 0 warnings); renders of every page in headless Chrome; a separate evaluator over four rounds (final scores 4 of 5 on all six rubric axes, accepted); restraint pass (removed the glass saturation boost); `check_spec.py` (pass).
 - Fixed during verification: dark tertiary text (4.15:1 on glass over white, now 5.05:1); the focus ring resolving to the light value inside dark sections (focus and icon aliases now repeat in every theme file).
 - Checks run for M0.12 (2026-12-28): contrast on 31 new pairs (all pass; APCA advisory under Lc 60 on the danger button, 49.9, and the aimed settings ring item, 50.8); `copy_lint.py` on all 223 strings (0 errors, 0 warnings); `lint_ui.py` on the component sheet and both screen pages (0 errors, 0 warnings); `check_spec.py` (pass); every new frame and row looked at in the desktop app's browser pane, with the token values injected because the pane cannot load the pages' relative stylesheet. Fixed: the hint bar over the aimed label in the settings ring frame, switches shrinking in long setting rows, secondary buttons vanishing on sunken panels in the light theme. Not run: a separate evaluator and headless Chrome renders. Anti-cheat: the warning is a kit dialog with the alert role and the safe button focused; Escape and Return keep the game outside.
 - Checks run for M2.2 (2026-12-29): contrast on 6 new pairs (removed, added and muted diff lines on the sunken box, light and dark; all pass, removed lines 4.63:1 light and 9.64:1 dark); `copy_lint.py` on all 243 strings (0 errors, 0 warnings); `lint_ui.py` on the component sheet and the windows page (0 errors, 0 warnings); `check_spec.py` (pass); every new frame looked at in the browser pane with the token values injected. Fixed: the change box and its buttons ran past the Settings window's right edge (the sidebar grid's content column now shrinks, and the box is at most the column's width). Not run: a separate evaluator and headless Chrome renders.
 - Checks run for M2.4 (2026-12-29): `tokens_export.py` regenerated `tokens.css` (the only change: the four new tokens); `check_spec.py` (pass, 0 stale). No color, string, component or spec page changed, so contrast, `copy_lint.py` and `lint_ui.py` were not run. The three option boards were read through for fit (two faults on board 20 fixed: timelines wider than their cards, a legend row past the frame); not rendered or looked at in a browser.
+- Checks run for M3.2 (2026-12-30): `copy_lint.py` on all 247 strings (0 errors, 0 warnings); `check_spec.py` (pass). No color, token, component or spec page changed, so contrast, `tokens_export.py` and `lint_ui.py` were not run; no board was drawn (the options were keys and text).
 - Not run, carried into the build: keyboard and controller operation, screen-reader output, 200% text scaling and frame time with glass over games all need the running app; the spec pages are references, not the product.
 
 ## Handoff
@@ -268,6 +272,7 @@ Skipped (D039): CodeHUD shows no charts; counts and timers are text. If usage hi
 | 2026-12-11 | Dark tertiary text moved to #a0a8b5 | Failed 4.5:1 on glass over white (4.15:1) | D041 |
 | 2026-12-11 | Glass saturation boost removed | Restraint pass | D041 |
 | 2026-12-11 | Specs revised after the separate evaluator: Jelly orbit drops and bridge in the HUD screens, hold moved to Always allow, remap clash on the right row, real hooks format in the setup preview, neutral Listening and hold colors, 24px Undo, four corner sizes, distinct gallery previews, sample-data labels | Evaluator scored Philosophy, Hierarchy and Execution 3 of 5 | D041 |
+| 2026-12-30 | M3.2, the keyboard summon becomes Control+Shift+Space; 4 strings for the app bundle's microphone and Automation prompts and the tray icon's name | The macOS platform layer (M3.2) needed a summon chord that isn't macOS's input-source shortcut, and text the design left open | D069-D071 |
 | 2026-12-29 | M2.4, stick thresholds: dead zone 0.30, outer ring at 0.90 with a fall-back at 0.80, release grace 60 ms, as tokens `stick.*` and `timing.release-grace` | The input model (M2.4) needed stick values the design left open | D067-D068 |
 | 2026-12-29 | M2.2, the connection's states: the Connect step's states in the change box, Disconnect in place in Settings › Connection, removed lines and a scrolling full diff in the change preview box, the real hook entry in the specs, 18 strings | The hook installer (M2.2) needed states the design left open | D063-D066 |
 | 2026-12-28 | M0.12, the in-game overlay: scope adds drawing inside games with opt-in, exclusions, anti-cheat protection and the backup, with per-game settings; Setup step 4, Games; backup answering with View; the settings ring knows the game in front; Games section, per-system steps, the anti-cheat dialog, backup order, in-game corner and size; game icons; eight components; 94 strings; backup-cue tokens; Linux udev rule and GNOME XWayland corner settled | The roadmap's design change after the in-game spikes M0.8 to M0.11 (Windows facts provisional until M0.9's royal-pc runs) | D042-D062 |

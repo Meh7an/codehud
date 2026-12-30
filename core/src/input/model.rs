@@ -6,7 +6,7 @@
 //! - held open: the opener is held (hold, aim, release; D043), and letting go picks the aimed
 //!   item or cancels;
 //! - open: the opener is up; the stick or the keyboard aims, and a click picks (the stick button
-//!   or Return; a centered stick click goes back).
+//!   or Return; a centered stick click goes back); the keyboard summon closes it again.
 //!
 //! The caller gives the items the stick can aim at: [`InputModel::open_ring`] after
 //! [`Intent::Summon`], after a pick and after [`Intent::Back`], whenever the HUD shows another
@@ -53,7 +53,8 @@ pub enum Intent {
     Flick(Slot),
     /// A click picked an item after its ring drew: send it (D043).
     Click(Slot),
-    /// The held opener came up with nothing aimed: the HUD closes.
+    /// The HUD closes with nothing picked: the held opener came up with nothing aimed, or the
+    /// keyboard summon was pressed again.
     Cancel,
     /// Go back: the back button, Escape or a centered stick click.
     Back,
@@ -453,7 +454,13 @@ impl InputModel {
             }
             return;
         }
-        if self.bindings.settings_key.matches(key, input.modifiers) {
+        if self.bindings.summon_key.matches(key, input.modifiers) {
+            if click.is_none() {
+                self.cancel_hold();
+                self.emit(Intent::Cancel);
+                self.close();
+            }
+        } else if self.bindings.settings_key.matches(key, input.modifiers) {
             self.emit(Intent::Settings);
         } else if key == Key::Escape {
             self.emit(Intent::Back);
@@ -867,12 +874,10 @@ mod tests {
         .expect("fits")
     }
 
-    fn ctrl_alt() -> Modifiers {
-        Modifiers {
-            ctrl: true,
-            alt: true,
-            ..Modifiers::NONE
-        }
+    fn summon_mods() -> Modifiers {
+        let chord = Bindings::default().summon_key;
+        assert_eq!(chord.key(), Key::Space);
+        chord.modifiers()
     }
 
     fn summoned() -> Driver {
@@ -1221,19 +1226,19 @@ mod tests {
         );
         controls.set_keyboard(
             crate::controls::Action::Summon,
-            KeyChord::parse("ctrl+shift+space").expect("parses"),
+            KeyChord::parse("ctrl+alt+space").expect("parses"),
         );
         let mut driver = Driver::with(Bindings::from_controls(&controls));
 
         driver.press(PadButton::RightStick, 0);
-        driver.key(Key::Space, ctrl_alt(), None, 10);
+        driver.key(Key::Space, summon_mods(), None, 10);
         assert!(driver.intents().is_empty());
-        let shift_ctrl = Modifiers {
+        let ctrl_alt = Modifiers {
             ctrl: true,
-            shift: true,
+            alt: true,
             ..Modifiers::NONE
         };
-        driver.key(Key::Space, shift_ctrl, None, 20);
+        driver.key(Key::Space, ctrl_alt, None, 20);
         assert_eq!(driver.intents(), vec![Intent::Summon]);
         driver.model.close();
         driver.press(PadButton::View, 30);
@@ -1247,7 +1252,7 @@ mod tests {
             settings_pad: PadBinding::press(PadButton::DpadUp),
             ..Bindings::default()
         });
-        driver.key(Key::Space, ctrl_alt(), None, 0);
+        driver.key(Key::Space, summon_mods(), None, 0);
         driver.intents();
 
         driver.press(PadButton::FaceTop, 10);
@@ -1266,7 +1271,7 @@ mod tests {
             },
             0,
         );
-        driver.key(Key::Space, ctrl_alt(), None, 0);
+        driver.key(Key::Space, summon_mods(), None, 0);
         driver.intents();
 
         for button in [
@@ -1322,7 +1327,7 @@ mod tests {
     #[test]
     fn test_keyboard_map_aims_picks_and_goes_back() {
         let mut driver = Driver::new();
-        driver.key(Key::Space, ctrl_alt(), None, 0);
+        driver.key(Key::Space, summon_mods(), None, 0);
         driver.open_ring(circle(3), 0);
         driver.tick(300);
 
@@ -1351,9 +1356,27 @@ mod tests {
     }
 
     #[test]
+    fn test_keyboard_summon_again_closes_the_hud() {
+        let mut driver = Driver::new();
+        driver.key(Key::Space, summon_mods(), None, 0);
+        driver.open_ring(circle(3), 0);
+        driver.key(Key::Digit2, Modifiers::NONE, Some("2"), 10);
+
+        driver.key(Key::Space, summon_mods(), None, 20);
+
+        assert_eq!(
+            driver.intents(),
+            vec![Intent::Summon, Intent::Aim(Some(slot(1))), Intent::Cancel]
+        );
+        assert!(!driver.model.is_open());
+        driver.key(Key::Space, summon_mods(), None, 30);
+        assert_eq!(driver.intents(), vec![Intent::Summon]);
+    }
+
+    #[test]
     fn test_keyboard_typing_opens_other_and_shortcuts_do_not() {
         let mut driver = Driver::new();
-        driver.key(Key::Space, ctrl_alt(), None, 0);
+        driver.key(Key::Space, summon_mods(), None, 0);
         driver.open_ring(circle(3), 0);
         driver.intents();
         let ctrl = Modifiers {
@@ -1379,7 +1402,7 @@ mod tests {
 
         driver.key(settings.key(), settings.modifiers(), None, 0);
         assert!(driver.intents().is_empty());
-        driver.key(Key::Space, ctrl_alt(), None, 10);
+        driver.key(Key::Space, summon_mods(), None, 10);
         driver.key(settings.key(), settings.modifiers(), None, 20);
 
         assert_eq!(driver.intents(), vec![Intent::Summon, Intent::Settings]);
@@ -1467,7 +1490,7 @@ mod tests {
     #[test]
     fn test_set_ring_keeps_the_delay_and_a_fitting_keyboard_aim() {
         let mut driver = Driver::new();
-        driver.key(Key::Space, ctrl_alt(), None, 0);
+        driver.key(Key::Space, summon_mods(), None, 0);
         driver.open_ring(circle(3), 0);
         driver.key(Key::Digit2, Modifiers::NONE, Some("2"), 10);
         let now = driver.at(100);

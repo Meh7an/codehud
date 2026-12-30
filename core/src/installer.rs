@@ -6,6 +6,7 @@
 mod diff;
 mod edit;
 mod json;
+mod policy;
 mod store;
 
 use std::{
@@ -14,7 +15,7 @@ use std::{
 };
 
 use directories::BaseDirs;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 pub use self::diff::{DiffLine, Hunk, LineKind};
 use self::{
@@ -49,6 +50,12 @@ const CLAUDE_DIR: &str = ".claude";
 pub(crate) const CONFIG_DIR_VAR: &str = "CLAUDE_CONFIG_DIR";
 const MANAGED_FILE: &str = "managed-settings.json";
 const MANAGED_DROP_IN: &str = "managed-settings.d";
+/// The preferences domain that carries Claude Code's managed settings on macOS.
+const POLICY_DOMAIN: &str = "com.anthropic.claudecode";
+const MANAGED_HOOKS_ONLY: &str = "allowManagedHooksOnly";
+const DISABLE_ALL_HOOKS: &str = "disableAllHooks";
+/// How Claude Code combines its admin sources: `first-wins` by default, or `merge`.
+const SOURCES_BEHAVIOR: &str = "managedSourcesBehavior";
 const BACKUP_DIR: &str = "claude-settings";
 const HOOK_BINARY: &str = "codehud-hook";
 
@@ -108,20 +115,40 @@ impl fmt::Display for Malformed {
     }
 }
 
+/// Where a setting that blocks the hooks comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PolicySource {
+    /// A settings file: the user's, or a managed settings file.
+    File(PathBuf),
+    /// The system's own policy: on macOS, the `com.anthropic.claudecode` managed preferences a
+    /// configuration profile delivers.
+    System,
+}
+
+impl fmt::Display for PolicySource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(path) => write!(formatter, "{}", path.display()),
+            Self::System => write!(formatter, "the {POLICY_DOMAIN} policy"),
+        }
+    }
+}
+
 /// Why Claude Code would not run CodeHUD's hooks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Block {
-    /// A managed settings file sets `allowManagedHooksOnly`.
+    /// A managed setting sets `allowManagedHooksOnly`.
     ManagedHooksOnly {
-        /// The file.
-        path: PathBuf,
+        /// Where it comes from.
+        source: PolicySource,
     },
     /// `disableAllHooks` is on.
     HooksTurnedOff {
-        /// The file that sets it.
-        path: PathBuf,
-        /// Whether it is a managed settings file, which only an admin can change.
+        /// Where it comes from.
+        source: PolicySource,
+        /// Whether it is a managed setting, which only an admin can change.
         managed: bool,
     },
 }
@@ -129,14 +156,12 @@ pub enum Block {
 impl fmt::Display for Block {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ManagedHooksOnly { path } => {
-                write!(formatter, "{} lets only managed hooks run", path.display())
+            Self::ManagedHooksOnly { source } => {
+                write!(formatter, "{source} lets only managed hooks run")
             }
-            Self::HooksTurnedOff { path, .. } => write!(
-                formatter,
-                "{} turns hooks off with disableAllHooks",
-                path.display()
-            ),
+            Self::HooksTurnedOff { source, .. } => {
+                write!(formatter, "{source} turns hooks off with disableAllHooks")
+            }
         }
     }
 }
@@ -277,11 +302,15 @@ impl InstallPaths {
     }
 }
 
+/// Reads the policy keys the system delivers outside the files, or `None` when it delivers none.
+type SystemPolicy = fn() -> Option<Map<String, Value>>;
+
 /// Works out and makes the change that connects CodeHUD's hook binary at one path.
 #[derive(Debug, Clone)]
 pub struct Installer {
     paths: InstallPaths,
     hook: PathBuf,
+    system_policy: SystemPolicy,
 }
 
 impl Installer {
@@ -290,6 +319,7 @@ impl Installer {
         Self {
             paths,
             hook: hook.into(),
+            system_policy: policy::system_policy,
         }
     }
 
@@ -461,15 +491,36 @@ impl Installer {
 
     fn user_block(&self) -> Block {
         Block::HooksTurnedOff {
-            path: self.paths.settings.clone(),
+            source: PolicySource::File(self.paths.settings.clone()),
             managed: false,
         }
     }
 
-    /// What managed settings say about hooks: `managed-settings.json`, then each
+    /// What the admin's sources say about hooks, ranked as Claude Code ranks them: the system's
+    /// policy above the managed settings files. By default the highest source that sets any of
+    /// the keys read decides alone; with `managedSourcesBehavior` set to `merge` in any source,
+    /// a block in any source counts. Server-managed settings, ranked above both, are not
+    /// readable here.
+    fn managed_block(&self) -> Option<Block> {
+        let system = (self.system_policy)()
+            .filter(|policy| !policy.is_empty())
+            .map(|policy| policy::hooks(&policy, &PolicySource::System));
+        let files = self.file_policy();
+        let merge = [system.as_ref(), Some(&files)]
+            .into_iter()
+            .flatten()
+            .any(|policy| policy.merge);
+        match system {
+            Some(system) if merge => system.block().or_else(|| files.block()),
+            Some(system) => system.block(),
+            None => files.block(),
+        }
+    }
+
+    /// What the managed settings files say about hooks: `managed-settings.json`, then each
     /// `managed-settings.d/*.json` in name order, later files winning. A file that cannot be
     /// read or is not a JSON object is skipped.
-    fn managed_block(&self) -> Option<Block> {
+    fn file_policy(&self) -> policy::Hooks {
         let mut sources = vec![self.paths.managed_dir.join(MANAGED_FILE)];
         if let Ok(entries) = fs::read_dir(self.paths.managed_dir.join(MANAGED_DROP_IN)) {
             let mut drop_ins: Vec<PathBuf> = entries
@@ -487,8 +538,7 @@ impl Installer {
             drop_ins.sort();
             sources.extend(drop_ins);
         }
-        let mut managed_only = None;
-        let mut turned_off = None;
+        let mut hooks = policy::Hooks::default();
         for path in sources {
             let Ok(Value::Object(settings)) = fs::read(&path)
                 .map_err(serde_json::Error::io)
@@ -496,21 +546,9 @@ impl Installer {
             else {
                 continue;
             };
-            if let Some(Value::Bool(value)) = settings.get("allowManagedHooksOnly") {
-                managed_only = Some((*value, path.clone()));
-            }
-            if let Some(Value::Bool(value)) = settings.get("disableAllHooks") {
-                turned_off = Some((*value, path.clone()));
-            }
+            hooks.overlay(&settings, &PolicySource::File(path));
         }
-        match (managed_only, turned_off) {
-            (Some((true, path)), _) => Some(Block::ManagedHooksOnly { path }),
-            (_, Some((true, path))) => Some(Block::HooksTurnedOff {
-                path,
-                managed: true,
-            }),
-            _ => None,
-        }
+        hooks
     }
 
     /// The bytes to put back for an undo: walks the saved changes from the newest while each
@@ -632,7 +670,14 @@ mod tests {
             fs::create_dir(dir.path().join(".claude")).expect("makes the folder");
             fs::write(&paths.settings, text).expect("writes the settings");
         }
-        Installer::new(paths, hook)
+        new_installer(paths, hook)
+    }
+
+    /// An installer that sees no system policy, whatever this computer's profiles say.
+    fn new_installer(paths: InstallPaths, hook: &str) -> Installer {
+        let mut installer = Installer::new(paths, hook);
+        installer.system_policy = || None;
+        installer
     }
 
     fn change(plan: Plan) -> Change {
@@ -715,7 +760,7 @@ mod tests {
             installer
                 .apply(&change(installer.plan_connect().expect(name)))
                 .expect(name);
-            let without_copies = Installer::new(
+            let without_copies = new_installer(
                 InstallPaths {
                     backups: dir.path().join("other-copies"),
                     ..paths(&dir)
@@ -822,7 +867,7 @@ mod tests {
             first
                 .apply(&change(first.plan_connect().expect("plans")))
                 .expect("applies");
-            let moved = Installer::new(paths(&dir), MOVED_HOOK);
+            let moved = new_installer(paths(&dir), MOVED_HOOK);
             let (old, new) = (
                 serde_json::to_string(HOOK).expect("JSON"),
                 serde_json::to_string(MOVED_HOOK).expect("JSON"),
@@ -919,13 +964,13 @@ mod tests {
         )
         .expect("writes");
         let only_managed = Block::ManagedHooksOnly {
-            path: managed.join(MANAGED_FILE),
+            source: PolicySource::File(managed.join(MANAGED_FILE)),
         };
 
         assert_eq!(
             turned_off,
             State::Blocked(Block::HooksTurnedOff {
-                path: drop_in.join("10-hooks.json"),
+                source: PolicySource::File(drop_in.join("10-hooks.json")),
                 managed: true
             })
         );
@@ -942,11 +987,66 @@ mod tests {
     }
 
     #[test]
+    fn test_system_policy_ranks_above_the_managed_files() {
+        let dir = TempDir::new();
+        let mut installer = installer(&dir, HOOK, Some(&fixture("no-hooks.json")));
+        let managed = installer.paths().managed_dir.clone();
+        fs::create_dir_all(&managed).expect("makes the folder");
+        fs::write(managed.join(MANAGED_FILE), r#"{"disableAllHooks": true}"#).expect("writes");
+        let file_block = State::Blocked(Block::HooksTurnedOff {
+            source: PolicySource::File(managed.join(MANAGED_FILE)),
+            managed: true,
+        });
+        let from_files = installer.state().expect("reads");
+        installer.system_policy = || {
+            serde_json::json!({"allowManagedHooksOnly": true})
+                .as_object()
+                .cloned()
+        };
+        let system_block = installer.state().expect("reads");
+        let message = installer
+            .plan_connect()
+            .err()
+            .map(|error| error.to_string());
+        installer.system_policy = || {
+            serde_json::json!({"allowManagedHooksOnly": false})
+                .as_object()
+                .cloned()
+        };
+        let first_wins = installer.state().expect("reads");
+        installer.system_policy = || {
+            serde_json::json!({"allowManagedHooksOnly": false, "managedSourcesBehavior": "merge"})
+                .as_object()
+                .cloned()
+        };
+        let merged = installer.state().expect("reads");
+        installer.system_policy = || Some(Map::new());
+        let nothing_delivered = installer.state().expect("reads");
+
+        assert_eq!(from_files, file_block);
+        assert_eq!(
+            system_block,
+            State::Blocked(Block::ManagedHooksOnly {
+                source: PolicySource::System
+            })
+        );
+        assert!(
+            message
+                .as_deref()
+                .is_some_and(|message| message.contains(POLICY_DOMAIN)),
+            "{message:?}"
+        );
+        assert_eq!(first_wins, State::NotConnected);
+        assert_eq!(merged, file_block);
+        assert_eq!(nothing_delivered, file_block);
+    }
+
+    #[test]
     fn test_disable_all_hooks_in_the_user_file_blocks_connecting() {
         let dir = TempDir::new();
         let installer = installer(&dir, HOOK, Some(&fixture("disabled.json")));
         let block = Block::HooksTurnedOff {
-            path: installer.paths().settings.clone(),
+            source: PolicySource::File(installer.paths().settings.clone()),
             managed: false,
         };
 
