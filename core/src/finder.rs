@@ -6,13 +6,17 @@
 use std::{
     env,
     ffi::OsString,
+    io,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
 
 use directories::BaseDirs;
-use tokio::{process::Command, time};
+use tokio::{
+    process::{Child, Command},
+    time,
+};
 
 use crate::{Error, Result, agents::parse_version, installer::CONFIG_DIR_VAR};
 
@@ -134,21 +138,46 @@ impl Finder {
     }
 }
 
+/// How many times a program the system reports busy is started before giving up.
+const BUSY_ATTEMPTS: u32 = 5;
+
+/// The wait between those attempts.
+const BUSY_WAIT: Duration = Duration::from_millis(20);
+
 /// Runs `program` with nothing on stdin and returns its stdout when it exits 0 in time.
 async fn run(program: &Path, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
-    let child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
+    let child = spawn(program, args).await?;
     let output = time::timeout(timeout, child.wait_with_output())
         .await
         .ok()?
         .ok()?;
     output.status.success().then_some(output.stdout)
+}
+
+/// Starts `program`, trying again while the system says the file is busy: on Linux a program
+/// written a moment ago stays busy while a child that another thread just forked still holds
+/// it open for writing (ETXTBSY).
+async fn spawn(program: &Path, args: &[&str]) -> Option<Child> {
+    let mut attempt = 1;
+    loop {
+        let started = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn();
+        match started {
+            Ok(child) => return Some(child),
+            Err(error)
+                if error.kind() == io::ErrorKind::ExecutableFileBusy && attempt < BUSY_ATTEMPTS =>
+            {
+                attempt += 1;
+                time::sleep(BUSY_WAIT).await;
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 fn path_places(path: Option<OsString>) -> Vec<PathBuf> {
@@ -271,6 +300,28 @@ mod tests {
                 path: claude,
                 version: "9.9.9".to_owned()
             })
+        );
+    }
+
+    #[tokio::test]
+    async fn test_run_waits_for_a_program_still_open_for_writing() {
+        let dir = TempDir::new();
+        let program = fake_claude(&dir, "claude");
+        let writer = fs::OpenOptions::new()
+            .append(true)
+            .open(&program)
+            .expect("opens the program for writing");
+        let release = tokio::spawn(async move {
+            time::sleep(BUSY_WAIT).await;
+            drop(writer);
+        });
+
+        let output = run(&program, &["--version"], VERSION_TIMEOUT).await;
+        release.await.expect("lets go of the program");
+
+        assert_eq!(
+            output.map(|output| String::from_utf8_lossy(&output).trim().to_owned()),
+            Some("9.9.9 (Claude Code)".to_owned())
         );
     }
 
