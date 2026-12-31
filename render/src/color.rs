@@ -23,6 +23,14 @@ impl Color {
         a: 0.0,
     };
 
+    /// Full coverage, as a glass mask counts it.
+    pub(crate) const WHITE: Self = Self {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    };
+
     /// The token's color, with its own opacity.
     #[must_use]
     pub fn token(color: Rgba) -> Self {

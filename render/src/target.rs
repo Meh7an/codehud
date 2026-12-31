@@ -135,23 +135,36 @@ impl WindowTarget {
     }
 }
 
-/// An offscreen texture to draw into and read back: golden images now, the shared surfaces
-/// that games composite later.
+/// An offscreen texture to draw into and read back: golden images, and slots laid out as the
+/// shared ones, glass mask included, for tests.
 pub struct OffscreenTarget {
     texture: wgpu::Texture,
     width: u32,
     height: u32,
+    mask: bool,
 }
 
 impl OffscreenTarget {
     /// A transparent target of `width` by `height` physical px.
     #[must_use]
     pub fn new(gpu: &Gpu, width: u32, height: u32) -> Self {
+        Self::make(gpu, width, height, false)
+    }
+
+    /// A target laid out as a shared slot with the glass mask: `width` by `height` physical px
+    /// for the scene, as many rows again under it for the mask.
+    #[must_use]
+    pub fn with_mask(gpu: &Gpu, width: u32, height: u32) -> Self {
+        Self::make(gpu, width, height, true)
+    }
+
+    fn make(gpu: &Gpu, width: u32, height: u32, mask: bool) -> Self {
+        let (width, height) = (width.max(1), height.max(1));
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen"),
             size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
+                width,
+                height: height * if mask { 2 } else { 1 },
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -160,20 +173,28 @@ impl OffscreenTarget {
             format: FRAME_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         Self {
             texture,
-            width: width.max(1),
-            height: height.max(1),
+            width,
+            height,
+            mask,
         }
     }
 
-    /// The target's size in physical px.
+    /// The scene's size in physical px.
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    /// Whether the glass mask's rows follow the scene's.
+    #[must_use]
+    pub fn mask(&self) -> bool {
+        self.mask
     }
 
     pub(crate) fn view(&self) -> wgpu::TextureView {
@@ -181,12 +202,18 @@ impl OffscreenTarget {
             .create_view(&wgpu::TextureViewDescriptor::default())
     }
 
-    /// The pixels as premultiplied, sRGB-encoded RGBA, 4 bytes each, rows top first.
+    pub(crate) fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    /// The pixels as premultiplied, sRGB-encoded RGBA, 4 bytes each, rows top first: the scene's,
+    /// then the mask's.
     ///
     /// # Errors
     /// Fails when the copy cannot be mapped.
     pub fn read(&self, gpu: &Gpu) -> Result<Vec<u8>> {
-        let readback = Readback::new(gpu, self.width, self.height);
+        let rows = self.texture.height();
+        let readback = Readback::new(gpu, self.width, rows);
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -194,7 +221,7 @@ impl OffscreenTarget {
             });
         readback.record(&mut encoder, &self.texture);
         gpu.queue.submit([encoder.finish()]);
-        let mut pixels = Vec::with_capacity((self.width * self.height * 4) as usize);
+        let mut pixels = Vec::with_capacity((self.width * rows * 4) as usize);
         readback.read_rows(gpu, |_, row| pixels.extend_from_slice(row))?;
         Ok(pixels)
     }

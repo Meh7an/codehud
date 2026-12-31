@@ -31,18 +31,12 @@ fn dxgi_case() -> Outcome {
     let mut stdout = game.stdout()?;
     let hello = expect_hello(&mut stdout)?;
     let mut plate = PlateSide::new(&hello)?;
-    plate.draw_scenes()?;
+    let readies = plate.draw_scenes()?;
     let (desc, fences) = plate
         .target
         .surface_for(process::id(), game.id())
         .map_err(context("handing the slots to the game"))?;
-    let commands = [
-        Command::Surface(desc),
-        fences,
-        Command::Ready { frame: 1 },
-        Command::Ready { frame: 2 },
-    ];
-    for command in commands {
+    for command in [Command::Surface(desc), fences].into_iter().chain(readies) {
         command
             .write_to(&mut stdin)
             .map_err(context("sending a command"))?;
@@ -150,11 +144,11 @@ pub(crate) fn game(_args: &[String]) -> Outcome {
     let release: ID3D12Fence = open(&device, release)?;
     for _ in 0..2 {
         let frame = match Command::read_from(&mut stdin).map_err(context("reading a command"))? {
-            Some(Command::Ready { frame }) => frame,
+            Some(Command::Ready { frame, .. }) => frame,
             other => return Err(format!("expected Ready, got {other:?}")),
         };
         let resource = open(&device, textures[(frame % SLOT_COUNT as u64) as usize])?;
-        let pixels = game.read(&wrap(&game, resource, desc.size))?;
+        let pixels = game.read(&wrap(&game, resource, desc.slot_size()))?;
         stdout
             .write_all(&pixels)
             .map_err(context("writing the pixels"))?;

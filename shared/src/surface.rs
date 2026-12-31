@@ -11,6 +11,11 @@
 //! that [`SurfaceMemory`] describes travel beside the frame: as `SCM_RIGHTS` on Linux, through the
 //! plate's Mach bootstrap service on macOS, and duplicated into the game process on Windows.
 //!
+//! Glass designs keep their glass inside games (D078): a slot with [`SurfaceDesc::mask`] holds,
+//! under the plate, how much of each pixel's backdrop is glass. The game blurs its own frame there
+//! by the [`Command::Ready`] frame's `blur`, then draws the plate over it:
+//! `plate + (1 - plate.alpha) * mix(game, blurred game, mask)`.
+//!
 //! Provisional until M0.9's runs on a real Windows PC: [`SurfaceMemory::DxgiShared`],
 //! [`Command::Fences`] and the Direct3D 9, OpenGL and Vulkan paths on Windows. Provisional until
 //! M6.9: [`InputReport`].
@@ -20,7 +25,7 @@ use std::io::{Read, Write};
 use crate::{Error, Result, protocol::read_exact_or_eof};
 
 /// The surface protocol version, sent in [`Hello`].
-pub const SURFACE_PROTOCOL_VERSION: u32 = 1;
+pub const SURFACE_PROTOCOL_VERSION: u32 = 2;
 /// Every frame's length in bytes.
 pub const FRAME_LEN: usize = 64;
 /// How many slots the plate renders into in turn.
@@ -407,17 +412,17 @@ pub enum SurfaceMemory {
         slot_bytes: u64,
     },
     /// Linux: three Vulkan opaque fds beside this frame, in slot order. The importer creates its
-    /// images exactly as the plate did: 2D, [`VULKAN_SLOT_FORMAT`], the slot size, one mip level
-    /// and layer, optimal tiling, [`VULKAN_SLOT_USAGE`], exclusive sharing and a dedicated
-    /// allocation. The plate hands each slot over in `VK_IMAGE_LAYOUT_GENERAL`, released to
-    /// `VK_QUEUE_FAMILY_EXTERNAL`.
+    /// images exactly as the plate did: 2D, [`VULKAN_SLOT_FORMAT`], the slot's
+    /// [`SurfaceDesc::slot_size`], one mip level and layer, optimal tiling, [`VULKAN_SLOT_USAGE`],
+    /// exclusive sharing and a dedicated allocation. The plate hands each slot over in
+    /// `VK_IMAGE_LAYOUT_GENERAL`, released to `VK_QUEUE_FAMILY_EXTERNAL`.
     OpaqueFd {
         /// Each slot's allocation size.
         slot_bytes: u64,
     },
     /// Linux: one memfd beside this frame, holding the three slots back to back, tightly packed.
     MemFd {
-        /// Each slot's size: width times height times 4.
+        /// Each slot's size: its [`SurfaceDesc::slot_size`] width times height times 4.
         slot_bytes: u64,
     },
     /// macOS: three IOSurfaces, whose Mach ports the plate's bootstrap service hands out.
@@ -429,14 +434,32 @@ pub enum SurfaceMemory {
 pub struct SurfaceDesc {
     /// The process that renders the slots; on macOS its pid names the bootstrap service.
     pub plate_pid: u32,
-    /// Each slot's size.
+    /// The plate's size: the slot's top rows.
     pub size: Size,
     /// The slots' pixel format.
     pub format: SlotFormat,
     /// Counts up each time the slots are recreated, so stale frames are not drawn.
     pub generation: u32,
+    /// Whether each slot holds the glass mask under the plate: as many rows again, giving in
+    /// every channel how much of the backdrop is glass, 0 to 1.
+    pub mask: bool,
     /// How the slots are shared.
     pub memory: SurfaceMemory,
+}
+
+impl SurfaceDesc {
+    /// Each slot texture's size: the plate's, twice as tall with the mask under it.
+    pub fn slot_size(&self) -> Size {
+        slot_size(self.size, self.mask)
+    }
+}
+
+/// The size of a slot texture for a plate of `plate`, twice as tall with the mask under it.
+pub fn slot_size(plate: Size, mask: bool) -> Size {
+    Size {
+        width: plate.width,
+        height: plate.height * if mask { 2 } else { 1 },
+    }
 }
 
 /// A message from the app to the game.
@@ -457,6 +480,9 @@ pub enum Command {
     Ready {
         /// The frame; its slot is `frame % SLOT_COUNT`.
         frame: u64,
+        /// The standard deviation of the blur behind its glass, as CSS `blur()` takes it, in
+        /// slot px; 0 when nothing in the frame is glass, so the game blurs nothing.
+        blur: u32,
     },
     /// Draw the HUD or stop drawing it. Input still reaches the game.
     Visible(bool),
@@ -792,7 +818,7 @@ impl Command {
                 w.u32(desc.plate_pid)
                     .size(desc.size)
                     .u32(desc.format.code());
-                w.u32(desc.generation);
+                w.u32(desc.generation).bool(desc.mask);
                 match desc.memory {
                     SurfaceMemory::DxgiShared {
                         textures,
@@ -817,9 +843,9 @@ impl Command {
                 w.u64(*ready).u64(*release);
                 w.buf
             }
-            Self::Ready { frame } => {
+            Self::Ready { frame, blur } => {
                 let mut w = Writer::new(TAG_READY);
-                w.u64(*frame);
+                w.u64(*frame).u32(*blur);
                 w.buf
             }
             Self::Visible(visible) => {
@@ -853,6 +879,7 @@ impl Command {
                 let size = r.size();
                 let format = SlotFormat::from_code(r.u32());
                 let generation = r.u32();
+                let mask = r.bool();
                 let memory = match r.u32() {
                     MEMORY_DXGI_SHARED => SurfaceMemory::DxgiShared {
                         textures: [r.u64(), r.u64(), r.u64()],
@@ -872,6 +899,7 @@ impl Command {
                     size,
                     format,
                     generation,
+                    mask,
                     memory,
                 })
             }
@@ -879,7 +907,10 @@ impl Command {
                 ready: r.u64(),
                 release: r.u64(),
             },
-            TAG_READY => Self::Ready { frame: r.u64() },
+            TAG_READY => Self::Ready {
+                frame: r.u64(),
+                blur: r.u32(),
+            },
             TAG_VISIBLE => Self::Visible(r.bool()),
             TAG_INPUT_CAPTURE => Self::InputCapture(r.bool()),
             TAG_PLACE => Self::Place(Rect {
@@ -1027,6 +1058,7 @@ mod tests {
                 size,
                 format,
                 generation: 3,
+                mask: format == SlotFormat::Rgba8Unorm,
                 memory,
             })
         };
@@ -1056,7 +1088,11 @@ mod tests {
                 ready: 0x44,
                 release: 0x48,
             },
-            Command::Ready { frame: 41 },
+            Command::Ready {
+                frame: 41,
+                blur: 32,
+            },
+            Command::Ready { frame: 42, blur: 0 },
             Command::Visible(true),
             Command::Visible(false),
             Command::InputCapture(true),
@@ -1113,11 +1149,42 @@ mod tests {
 
     #[test]
     fn test_frame_layout_is_little_endian_tag_then_fields() {
-        let frame = Command::Ready { frame: 0x0102 }.encode();
+        let frame = Command::Ready {
+            frame: 0x0102,
+            blur: 32,
+        }
+        .encode();
 
         assert_eq!(&frame[..4], &TAG_READY.to_le_bytes());
         assert_eq!(&frame[4..12], &0x0102u64.to_le_bytes());
-        assert!(frame[12..].iter().all(|byte| *byte == 0));
+        assert_eq!(&frame[12..16], &32u32.to_le_bytes());
+        assert!(frame[16..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn test_slot_size_doubles_the_height_with_the_mask() {
+        let mut desc = SurfaceDesc {
+            plate_pid: 1,
+            size: Size {
+                width: 320,
+                height: 192,
+            },
+            format: SlotFormat::Rgba8Unorm,
+            generation: 1,
+            mask: false,
+            memory: SurfaceMemory::IoSurface,
+        };
+        assert_eq!(desc.slot_size(), desc.size);
+
+        desc.mask = true;
+
+        assert_eq!(
+            desc.slot_size(),
+            Size {
+                width: 320,
+                height: 384
+            }
+        );
     }
 
     #[test]
@@ -1139,7 +1206,7 @@ mod tests {
     #[test]
     fn test_unknown_memory_kind_is_refused() {
         let mut frame = every_command()[3].encode();
-        frame[24..28].copy_from_slice(&77u32.to_le_bytes());
+        frame[28..32].copy_from_slice(&77u32.to_le_bytes());
 
         assert!(matches!(
             Command::decode(&frame),

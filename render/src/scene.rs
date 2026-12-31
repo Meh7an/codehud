@@ -231,11 +231,22 @@ impl Scene {
     pub fn items(&self) -> &[Item] {
         &self.items
     }
+
+    /// Whether any shape, in any layer, is glass.
+    #[must_use]
+    pub fn has_glass(&self) -> bool {
+        self.items.iter().any(|item| match item {
+            Item::Shape(shape) => shape.glass,
+            Item::Layer(layer) => layer.scene.has_glass(),
+            _ => false,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shape::Outline;
 
     #[test]
     fn test_transform_scales_about_its_origin_then_moves() {
@@ -249,6 +260,26 @@ mod tests {
             transform.apply(Point::new(20.0, 10.0)),
             Point::new(31.0, 10.0)
         );
+    }
+
+    #[test]
+    fn test_has_glass_looks_inside_layers() {
+        let plate = || Shape::new(Rect::new(0.0, 0.0, 10.0, 10.0), Outline::Circle);
+        let mut inner = Scene::new();
+        inner.push(plate().glass());
+        let mut scene = Scene::new();
+        scene.push(plate());
+        assert!(!scene.has_glass());
+
+        scene.push(Layer {
+            bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+            scene: inner,
+            transform: Transform::IDENTITY,
+            opacity: 1.0,
+            raster_scale: 1.0,
+        });
+
+        assert!(scene.has_glass());
     }
 
     #[test]

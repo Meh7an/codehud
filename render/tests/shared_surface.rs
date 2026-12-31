@@ -1,7 +1,8 @@
-//! Another process reads the shared slots: the test draws two scenes into a [`SharedTarget`],
-//! runs its own executable as the game, which opens the slots the way an in-game component does
-//! and writes back what it reads, and compares that with the same scenes drawn offscreen. It has
-//! its own `main`, since the game's stdout carries pixels.
+//! Another process reads the shared slots: the test draws two scenes into a [`SharedTarget`]
+//! whose slots hold the glass mask, runs its own executable as the game, which opens the slots
+//! the way an in-game component does and writes back what it reads, plate and mask, and compares
+//! that with the same scenes drawn offscreen. It has its own `main`, since the game's stdout
+//! carries pixels.
 
 #[cfg(target_os = "linux")]
 #[path = "shared_surface/linux.rs"]
@@ -27,7 +28,7 @@ use codehud_render::{
     SharedTarget, TextBlock, TextOptions,
 };
 use codehud_shared::surface::{
-    BackBuffer, GpuId, GraphicsApi, Hello, ImportCaps, Report, SURFACE_PROTOCOL_VERSION, Size,
+    self, BackBuffer, GpuId, GraphicsApi, Hello, ImportCaps, Report, SURFACE_PROTOCOL_VERSION, Size,
 };
 use codehud_theme::{DESIGNS, Design, DesignId, Theme, Tokens, tokens};
 
@@ -57,9 +58,15 @@ fn expect_eq<T: PartialEq + Debug>(what: &str, got: T, want: T) -> Outcome {
     }
 }
 
-/// The slots' size in physical px.
-fn slot_size() -> (u32, u32) {
+/// The plate's size in physical px.
+fn plate_size() -> (u32, u32) {
     ((WIDTH * SCALE) as u32, (HEIGHT * SCALE) as u32)
+}
+
+/// Each slot's bytes: the plate's rows, then the mask's.
+fn slot_bytes() -> usize {
+    let (width, height) = plate_size();
+    (width * height * 2 * 4) as usize
 }
 
 fn hud() -> &'static Tokens {
@@ -73,13 +80,13 @@ fn design(key: &str) -> &'static Design {
         .unwrap_or_else(|| panic!("no design {key}"))
 }
 
-/// A plate of `key`'s design with one line of text on it.
+/// A plate of `key`'s design with one line of text on it, glass where the design is.
 fn scene(key: &str, text: &str, left: f32) -> Scene {
     let design = design(key);
     let tokens = tokens(Theme::Dark, design.id);
     let plate = Plate {
         rect: Rect::new(left, 12.0, 96.0, 72.0),
-        recipe: PlateRecipe::for_design(design, false),
+        recipe: PlateRecipe::for_design(design, true),
     };
     let mut scene = Scene::new();
     scene.push(plate.shape(tokens, design));
@@ -122,8 +129,8 @@ impl PlateSide {
         let gpu = Gpu::for_game(hello.gpu).map_err(context("opening the game's GPU"))?;
         let options = TextOptions::for_tokens(hud(), "en-US", false);
         let renderer = Renderer::new(&gpu, hud(), &options);
-        let (width, height) = slot_size();
-        let target = SharedTarget::new(&gpu, width, height, hello.caps)
+        let (width, height) = plate_size();
+        let target = SharedTarget::new(&gpu, width, height, hello.caps, true)
             .map_err(context("creating the shared slots"))?;
         Ok(Self {
             gpu,
@@ -132,40 +139,53 @@ impl PlateSide {
         })
     }
 
-    /// Draws both scenes into frames 1 and 2 and waits until the GPU finished them.
-    fn draw_scenes(&mut self) -> Outcome {
+    /// Draws both scenes into frames 1 and 2, each finished on the GPU before the next, and
+    /// gives their `Command::Ready`: frame 1's glass blurs, frame 2 has no glass.
+    fn draw_scenes(&mut self) -> Result<Vec<surface::Command>, String> {
+        let mut readies = Vec::new();
         for (index, scene) in scenes().iter().enumerate() {
+            let number = index as u64 + 1;
             let drawn = self
                 .renderer
                 .draw_shared(&self.gpu, &mut self.target, scene, &frame())
                 .map_err(context("drawing into a slot"))?;
-            expect_eq("frame drawn", drawn, Some(index as u64 + 1))?;
+            expect_eq("frame drawn", drawn, Some(number))?;
+            readies.push(self.wait_ready(number)?);
         }
-        self.wait_ready(2)
+        expect_eq(
+            "ready frames",
+            readies.clone(),
+            vec![
+                surface::Command::Ready {
+                    frame: 1,
+                    blur: self.renderer.glass_blur(&frame()),
+                },
+                surface::Command::Ready { frame: 2, blur: 0 },
+            ],
+        )?;
+        Ok(readies)
     }
 
-    fn wait_ready(&mut self, frame: u64) -> Outcome {
+    fn wait_ready(&mut self, frame: u64) -> Result<surface::Command, String> {
         let started = Instant::now();
         while started.elapsed() < DEADLINE {
-            if self
-                .target
-                .poll_ready(&self.gpu)
-                .is_some_and(|ready| ready >= frame)
-            {
-                return Ok(());
+            match self.target.poll_ready(&self.gpu) {
+                Some(ready @ surface::Command::Ready { frame: done, .. }) if done >= frame => {
+                    return Ok(ready);
+                }
+                _ => thread::sleep(POLL),
             }
-            thread::sleep(POLL);
         }
         Err(format!("frame {frame} never finished on the GPU"))
     }
 
-    /// The scenes drawn offscreen on the same GPU, as the game should read them.
+    /// The scenes drawn offscreen on the same GPU, plate and mask, as the game should read them.
     fn references(&mut self) -> Result<Vec<Vec<u8>>, String> {
-        let (width, height) = slot_size();
+        let (width, height) = plate_size();
         scenes()
             .iter()
             .map(|scene| {
-                let target = OffscreenTarget::new(&self.gpu, width, height);
+                let target = OffscreenTarget::with_mask(&self.gpu, width, height);
                 self.renderer
                     .draw_offscreen(&self.gpu, &target, scene, &frame())
                     .map_err(context("drawing offscreen"))?;
@@ -179,6 +199,16 @@ impl PlateSide {
     fn check(&mut self, read: &[Vec<u8>], released: Option<u64>) -> Outcome {
         for (index, (got, want)) in read.iter().zip(self.references()?).enumerate() {
             compare(&format!("frame {}", index + 1), got, &want)?;
+            let glass = want[want.len() / 2..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0);
+            expect_eq(
+                &format!("frame {} has glass in its mask", index + 1),
+                glass,
+                index == 0,
+            )?;
         }
         if let Some(frame) = released {
             self.target.release(frame);
@@ -197,7 +227,7 @@ impl PlateSide {
             drawn,
             vec![Some(3), Some(4), Some(5), None],
         )?;
-        self.wait_ready(5)
+        self.wait_ready(5).map(drop)
     }
 }
 
@@ -351,9 +381,9 @@ impl GameDevice {
         })
     }
 
-    /// `texture`'s pixels, which has the slots' size, as rows of RGBA, top first.
+    /// `texture`'s pixels as rows of RGBA, top first.
     fn read(&self, texture: &wgpu::Texture) -> Result<Vec<u8>, String> {
-        let (width, height) = slot_size();
+        let (width, height) = (texture.width(), texture.height());
         let row = width * 4;
         let padded =
             row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -402,12 +432,11 @@ impl GameDevice {
 }
 
 /// Reads the two frames' pixels the game wrote to `stdout`: rows of premultiplied RGBA, top
-/// first.
+/// first, the plate's and then the mask's.
 fn read_pixels(stdout: &mut impl Read) -> Result<Vec<Vec<u8>>, String> {
-    let (width, height) = slot_size();
     (0..2)
         .map(|_| {
-            let mut pixels = vec![0; (width * height * 4) as usize];
+            let mut pixels = vec![0; slot_bytes()];
             stdout
                 .read_exact(&mut pixels)
                 .map_err(context("reading the game's pixels"))?;

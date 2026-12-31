@@ -5,9 +5,9 @@
 use std::{env, fs, io::Cursor, path::PathBuf};
 
 use codehud_render::{
-    Align, Blob, BoxShadow, Color, Fill, Frame, Gloss, Gpu, Icon, IconRun, Jelly, JellyStyle,
-    JellyTone, Layer, OffscreenTarget, Outline, Plate, PlateRecipe, Point, Rect, Renderer, Scene,
-    Shape, TextBlock, TextOptions, Transform,
+    Align, Blob, BoxShadow, Color, Fill, Frame, GameCompositor, Gloss, Gpu, Icon, IconRun, Jelly,
+    JellyStyle, JellyTone, Layer, OffscreenTarget, Outline, Plate, PlateRecipe, Point, Rect,
+    Renderer, Scene, Shape, TextBlock, TextOptions, Transform,
 };
 use codehud_theme::{DESIGNS, Design, DesignId, IconWeight, Theme, Tokens, TypeStyle, tokens};
 
@@ -435,4 +435,116 @@ fn test_golden_layer() {
         raster_scale: 1.0,
     });
     draw("layer", 300.0, 200.0, &scene);
+}
+
+/// Physical px for `length` logical px.
+fn px(length: f32) -> u32 {
+    (length * SCALE) as u32
+}
+
+/// The spread of channel 0 along row `y` from `left` to `right`, in physical px.
+fn spread(pixels: &[u8], width: u32, y: u32, left: u32, right: u32) -> u8 {
+    let reds = (left..right).map(|x| pixels[((y * width + x) * 4) as usize]);
+    reds.clone().max().unwrap_or_default() - reds.min().unwrap_or_default()
+}
+
+#[test]
+fn test_golden_glass_in_a_game() {
+    let gpu = Gpu::headless().expect("an adapter, hardware or software");
+    let tokens = hud();
+    let options = TextOptions::for_tokens(tokens, "en-US", false);
+    let mut renderer = Renderer::new(&gpu, tokens, &options);
+    let frame = Frame {
+        scale: SCALE,
+        content_scale: 1.0,
+        clear: Color::TRANSPARENT,
+    };
+    let status = &tokens.color.status;
+    let stripes = [status.needs.mark, status.done.mark, status.running.mark];
+    let (game_width, game_height) = (360.0, 200.0);
+    let mut game_scene = Scene::new();
+    for index in 0..(game_width / 12.0) as usize {
+        let stripe = Rect::new(index as f32 * 12.0, 0.0, 12.0, game_height);
+        game_scene.push(
+            Shape::new(stripe, Outline::Rounded { radius: 0.0 })
+                .fill(Fill::Solid(Color::token(stripes[index % stripes.len()]))),
+        );
+    }
+    let game = OffscreenTarget::new(&gpu, px(game_width), px(game_height));
+    renderer
+        .draw_offscreen(&gpu, &game, &game_scene, &frame)
+        .expect("the game draws");
+
+    let jelly = design("e-jelly-orbit");
+    let glass = Rect::new(8.0, 8.0, 140.0, 104.0);
+    let tone = Rect::new(160.0, 8.0, 72.0, 48.0);
+    let card = Rect::new(160.0, 64.0, 72.0, 48.0);
+    let plate = |rect, recipe| Plate { rect, recipe }.shape(tokens, jelly);
+    let mut slot_scene = Scene::new();
+    slot_scene.push(plate(glass, PlateRecipe::Glass));
+    slot_scene.push(label(
+        tokens.type_.title.md,
+        "Allow?",
+        Point::new(20.0, 20.0),
+        Color::token(tokens.hud.plate.text),
+    ));
+    slot_scene.push(plate(tone, PlateRecipe::Tone));
+    let mut group = Scene::new();
+    group.push(plate(card, PlateRecipe::Glass));
+    slot_scene.push(Layer {
+        bounds: card.grow(4.0),
+        scene: group,
+        transform: Transform::IDENTITY,
+        opacity: 0.6,
+        raster_scale: 1.0,
+    });
+    let (plate_width, plate_height) = (240.0, 120.0);
+    let slot = OffscreenTarget::with_mask(&gpu, px(plate_width), px(plate_height));
+    renderer
+        .draw_offscreen(&gpu, &slot, &slot_scene, &frame)
+        .expect("the slot draws");
+
+    let slot_pixels = slot.read(&gpu).expect("the slot reads back");
+    let (slot_width, slot_height) = slot.size();
+    let mask_at = |point: Point| {
+        let (x, y) = (px(point.x), slot_height + px(point.y));
+        slot_pixels[((y * slot_width + x) * 4 + 3) as usize]
+    };
+    assert_eq!(mask_at(glass.center()), 255, "glass is in the mask");
+    assert_eq!(mask_at(tone.center()), 0, "tone is not glass");
+    assert_eq!(
+        mask_at(Point::new(4.0, 4.0)),
+        0,
+        "nothing outside the plates"
+    );
+    assert!(
+        mask_at(card.center()).abs_diff(153) <= 2,
+        "a layer's glass fades with it"
+    );
+
+    let place = Rect::new(
+        60.0 * SCALE,
+        40.0 * SCALE,
+        plate_width * SCALE,
+        plate_height * SCALE,
+    );
+    let compositor = GameCompositor::new(&gpu);
+    let blur = renderer.glass_blur(&frame);
+    let blurred = compositor.composite(&gpu, &game, &slot, blur, place);
+    let pixels = blurred.read(&gpu).expect("the composite reads back");
+    let sharp = compositor
+        .composite(&gpu, &game, &slot, 0, place)
+        .read(&gpu)
+        .expect("the sharp composite reads back");
+    let width = blurred.size().0;
+    let (row, left, right) = (px(40.0 + 95.0), px(60.0 + 16.0), px(60.0 + 140.0));
+    let (soft, hard) = (
+        spread(&pixels, width, row, left, right),
+        spread(&sharp, width, row, left, right),
+    );
+    assert!(
+        u32::from(soft) * 4 < u32::from(hard),
+        "the game behind glass is blurred: spread {soft} against {hard}"
+    );
+    check("glass", blurred.size(), &pixels, &gpu.describe());
 }

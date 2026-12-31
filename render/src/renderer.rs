@@ -48,6 +48,16 @@ pub struct Renderer {
     pool: Pool,
     used_viewports: usize,
     used_text_renderers: usize,
+    glass_blur: f32,
+}
+
+/// What a pass over a scene draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Everything, in color.
+    Color,
+    /// Only how much of each px glass covers, in every channel.
+    Mask,
 }
 
 /// One draw of a scene's main pass, in order.
@@ -96,11 +106,12 @@ impl Renderer {
             pool: Pool::default(),
             used_viewports: 0,
             used_text_renderers: 0,
+            glass_blur: tokens.hud.glass.blur,
         }
     }
 
-    /// Draws `scene` into `target` and waits for nothing; read it back with
-    /// [`OffscreenTarget::read`].
+    /// Draws `scene` into `target`, and its glass mask when the target has one, and waits for
+    /// nothing; read it back with [`OffscreenTarget::read`].
     ///
     /// # Errors
     /// Fails when glyphon cannot prepare or draw the text.
@@ -117,23 +128,44 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let space = Space {
-            scale: frame.scale,
-            offset: Point::default(),
-        };
-        self.render_scene(
-            gpu,
-            &mut encoder,
-            &target.view(),
-            target.size(),
-            scene,
-            space,
-            frame,
-            frame.clear,
-        )?;
+        if target.mask() {
+            self.draw_into(
+                gpu,
+                &mut encoder,
+                scene,
+                frame,
+                &target.view(),
+                FRAME_FORMAT,
+                target.size(),
+                true,
+            )?;
+        } else {
+            let space = Space {
+                scale: frame.scale,
+                offset: Point::default(),
+            };
+            self.render_scene(
+                gpu,
+                &mut encoder,
+                &target.view(),
+                target.size(),
+                scene,
+                space,
+                frame,
+                frame.clear,
+                Pass::Color,
+            )?;
+        }
         gpu.queue.submit([encoder.finish()]);
         self.end_frame();
         Ok(())
+    }
+
+    /// The standard deviation of the blur behind glass in `frame`, in its physical px: what a
+    /// frame with glass sends as `Command::Ready`'s `blur`.
+    #[must_use]
+    pub fn glass_blur(&self, frame: &Frame) -> u32 {
+        (self.glass_blur * frame.scale).round() as u32
     }
 
     /// Draws `scene` into the window's next drawable and presents it.
@@ -168,6 +200,7 @@ impl Renderer {
             &surface_view,
             target.format(),
             target.size(),
+            false,
         )?;
         gpu.queue.submit([encoder.finish()]);
         gpu.queue.present(drawable);
@@ -178,7 +211,8 @@ impl Renderer {
     /// Draws `scene` into the next free slot of `target` and returns that frame's number, or
     /// `None` while the game still holds every slot (draw again after
     /// [`SharedTarget::release`]). Tell the game once [`SharedTarget::poll_ready`] gives the
-    /// frame.
+    /// frame. Glass plates need a target with the mask; without one the game shows unblurred
+    /// behind them.
     ///
     /// # Errors
     /// Fails when glyphon cannot prepare or draw the text, or the system refuses to take the
@@ -201,6 +235,7 @@ impl Renderer {
                 label: Some("frame"),
             });
         let slot_view = target.view(number);
+        let mask = target.mask();
         self.draw_into(
             gpu,
             &mut encoder,
@@ -209,17 +244,24 @@ impl Renderer {
             &slot_view,
             target.format(),
             target.size(),
+            mask,
         )?;
         target.record(&mut encoder, number);
         target.begin(gpu, number)?;
         gpu.queue.submit([encoder.finish()]);
-        target.finish(gpu, number)?;
+        let blur = if mask && scene.has_glass() {
+            self.glass_blur(frame)
+        } else {
+            0
+        };
+        target.finish(gpu, number, blur)?;
         self.end_frame();
         Ok(Some(number))
     }
 
-    /// Draws `scene` into a pooled frame and copies it into `view`, a target of `format` and
-    /// `size` in physical px.
+    /// Draws `scene` into a pooled frame and copies it into `view`, a target of `format` whose
+    /// top `size` physical px take it; with `mask`, the glass mask is drawn too and copied into
+    /// as many rows again under it.
     #[allow(clippy::too_many_arguments)]
     fn draw_into(
         &mut self,
@@ -230,32 +272,46 @@ impl Renderer {
         view: &wgpu::TextureView,
         format: wgpu::TextureFormat,
         size: (u32, u32),
+        mask: bool,
     ) -> Result<()> {
-        let frame_view = self
-            .pool
-            .take(&gpu.device, FRAME_FORMAT, size)
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let passes: &[Pass] = if mask {
+            &[Pass::Color, Pass::Mask]
+        } else {
+            &[Pass::Color]
+        };
         let space = Space {
             scale: frame.scale,
             offset: Point::default(),
         };
-        self.render_scene(
-            gpu,
-            encoder,
-            &frame_view,
-            size,
-            scene,
-            space,
-            frame,
-            frame.clear,
-        )?;
+        let mut views = Vec::with_capacity(passes.len());
+        for pass in passes {
+            let pass_view = self.view(&gpu.device, FRAME_FORMAT, size);
+            let clear = match pass {
+                Pass::Color => frame.clear,
+                Pass::Mask => Color::TRANSPARENT,
+            };
+            self.render_scene(
+                gpu, encoder, &pass_view, size, scene, space, frame, clear, *pass,
+            )?;
+            views.push(pass_view);
+        }
         let blit = self.blit(gpu, format);
-        let whole = Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
-        let group = self.blits[blit]
-            .1
-            .bind(&gpu.device, &frame_view, whole, size, 1.0);
+        let canvas = (size.0, size.1 * passes.len() as u32);
+        let groups: Vec<wgpu::BindGroup> = views
+            .iter()
+            .enumerate()
+            .map(|(row, pass_view)| {
+                let top = (size.1 as usize * row) as f32;
+                let quad = Rect::new(0.0, top, size.0 as f32, size.1 as f32);
+                self.blits[blit]
+                    .1
+                    .bind(&gpu.device, pass_view, quad, canvas, 1.0)
+            })
+            .collect();
         let mut pass = begin_pass(encoder, view, Color::TRANSPARENT, "present");
-        self.blits[blit].1.draw(&mut pass, &group);
+        for group in &groups {
+            self.blits[blit].1.draw(&mut pass, group);
+        }
         Ok(())
     }
 
@@ -294,34 +350,46 @@ impl Renderer {
         space: Space,
         frame: &Frame,
         clear: Color,
+        pass: Pass,
     ) -> Result<()> {
         let viewport = self.take_viewport(gpu, size);
         let shape_viewport = self.shapes.viewport(&gpu.device, size);
         let mut steps = Vec::new();
         let mut batch = Batch::default();
         for item in scene.items() {
-            match item {
-                Item::Shape(shape) => {
+            match (pass, item) {
+                (Pass::Mask, Item::Shape(shape)) if shape.glass => {
+                    batch.instances.push(shape::mask_instance(shape, space));
+                }
+                (Pass::Mask, Item::Layer(layer)) if layer.scene.has_glass() => {
+                    flush_shapes(gpu, &mut batch, &mut steps);
+                    let group =
+                        self.prepare_layer(gpu, encoder, layer, space, size, frame, pass)?;
+                    steps.push(Step::Layer(group));
+                }
+                (Pass::Mask, _) => {}
+                (Pass::Color, Item::Shape(shape)) => {
                     self.flush_text(gpu, viewport, &mut batch, space, &mut steps)?;
                     shape::instances(shape, space, &mut batch.instances);
                 }
-                Item::Text(block) => {
+                (Pass::Color, Item::Text(block)) => {
                     flush_shapes(gpu, &mut batch, &mut steps);
                     let key = self.text.key(block, &self.sizing, frame.content_scale);
                     batch.texts.push((key, block.origin, block.color));
                 }
-                Item::Icon(icon) => {
+                (Pass::Color, Item::Icon(icon)) => {
                     flush_shapes(gpu, &mut batch, &mut steps);
                     batch.icons.push(*icon);
                 }
-                Item::Jelly(jelly) => {
+                (Pass::Color, Item::Jelly(jelly)) => {
                     self.flush(gpu, viewport, &mut batch, space, &mut steps)?;
                     let group = self.prepare_jelly(gpu, encoder, jelly, space, size);
                     steps.push(Step::Jelly(group));
                 }
-                Item::Layer(layer) => {
+                (Pass::Color, Item::Layer(layer)) => {
                     self.flush(gpu, viewport, &mut batch, space, &mut steps)?;
-                    let group = self.prepare_layer(gpu, encoder, layer, space, size, frame)?;
+                    let group =
+                        self.prepare_layer(gpu, encoder, layer, space, size, frame, pass)?;
                     steps.push(Step::Layer(group));
                 }
             }
@@ -416,7 +484,9 @@ impl Renderer {
         self.used_text_renderers - 1
     }
 
-    /// Draws `layer`'s scene into its own texture and gives the bind group that places it.
+    /// Draws `layer`'s scene into its own texture with `pass` and gives the bind group that
+    /// places it.
+    #[allow(clippy::too_many_arguments)]
     fn prepare_layer(
         &mut self,
         gpu: &Gpu,
@@ -425,6 +495,7 @@ impl Renderer {
         space: Space,
         size: (u32, u32),
         frame: &Frame,
+        pass: Pass,
     ) -> Result<wgpu::BindGroup> {
         let scale = space.scale * layer.raster_scale;
         let texture_size = pixels(gpu, layer.bounds.width * scale, layer.bounds.height * scale);
@@ -443,6 +514,7 @@ impl Renderer {
             inner,
             frame,
             Color::TRANSPARENT,
+            pass,
         )?;
         let corner = layer
             .transform

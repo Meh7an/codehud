@@ -27,17 +27,13 @@ fn iosurface_case() -> Outcome {
     let mut stdout = game.stdout()?;
     let hello = expect_hello(&mut stdout)?;
     let mut plate = PlateSide::new(&hello)?;
-    plate.draw_scenes()?;
+    let readies = plate.draw_scenes()?;
     let service = MachService::register(&plate_service_name(process::id()))
         .map_err(context("registering the plate's service"))?;
     let ports = plate.target.slot_ports();
     let server = thread::spawn(move || service.serve_one(DEADLINE, || Some(ports)));
-    let commands = [
-        Command::Surface(plate.target.surface(process::id())),
-        Command::Ready { frame: 1 },
-        Command::Ready { frame: 2 },
-    ];
-    for command in commands {
+    let surface = Command::Surface(plate.target.surface(process::id()));
+    for command in [surface].into_iter().chain(readies) {
         command
             .write_to(&mut stdin)
             .map_err(context("sending a command"))?;
@@ -103,10 +99,11 @@ pub(crate) fn game(_args: &[String]) -> Outcome {
     expect_eq("generation", generation, desc.generation)?;
     for _ in 0..2 {
         let frame = match Command::read_from(&mut stdin).map_err(context("reading a command"))? {
-            Some(Command::Ready { frame }) => frame,
+            Some(Command::Ready { frame, .. }) => frame,
             other => return Err(format!("expected Ready, got {other:?}")),
         };
-        let pixels = read_surface(&surfaces[(frame % SLOT_COUNT as u64) as usize], desc.size)?;
+        let surface = &surfaces[(frame % SLOT_COUNT as u64) as usize];
+        let pixels = read_surface(surface, desc.slot_size())?;
         stdout
             .write_all(&pixels)
             .map_err(context("writing the pixels"))?;

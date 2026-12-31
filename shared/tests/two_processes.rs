@@ -332,8 +332,9 @@ mod unix_cases {
             },
             format: SlotFormat::Rgba8Unorm,
             generation: 1,
+            mask: true,
             memory: SurfaceMemory::MemFd {
-                slot_bytes: 408 * 408 * 4,
+                slot_bytes: 408 * 408 * 2 * 4,
             },
         }
     }
@@ -373,7 +374,7 @@ mod unix_cases {
         }
         for command in [
             Command::Surface(surface()),
-            Command::Ready { frame: 1 },
+            Command::Ready { frame: 1, blur: 32 },
             Command::Visible(true),
             Command::InputCapture(true),
         ] {
@@ -438,7 +439,7 @@ mod unix_cases {
             }
             other => return Err(format!("expected Surface, got {other:?}")),
         }
-        expect_command(&mut stream, Command::Ready { frame: 1 })?;
+        expect_command(&mut stream, Command::Ready { frame: 1, blur: 32 })?;
         Report::Released { frame: 1 }
             .write_to(&mut stream)
             .map_err(context("sending Released"))?;

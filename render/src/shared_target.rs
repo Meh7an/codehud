@@ -9,9 +9,9 @@
 #[cfg(target_os = "linux")]
 use std::os::fd::BorrowedFd;
 
-#[cfg(windows)]
-use codehud_shared::surface::Command;
-use codehud_shared::surface::{ImportCaps, SLOT_COUNT, Size, SurfaceDesc, SurfaceMemory};
+use codehud_shared::surface::{
+    Command, ImportCaps, SLOT_COUNT, Size, SurfaceDesc, SurfaceMemory, slot_size,
+};
 #[cfg(target_os = "macos")]
 use codehud_shared::transport::mach::SlotPorts;
 
@@ -36,6 +36,13 @@ pub(crate) use backend::open_for_game;
 /// The slot frame `frame` goes into, as the protocol numbers them.
 fn slot_of(frame: u64) -> usize {
     (frame % SLOT_COUNT as u64) as usize
+}
+
+fn plate_size(width: u32, height: u32) -> Size {
+    Size {
+        width: width.max(1),
+        height: height.max(1),
+    }
 }
 
 /// Which frame may be drawn next and which finished frames the game has not heard of yet.
@@ -93,35 +100,43 @@ pub struct SharedTarget {
     slots: backend::Slots,
     ring: SlotRing,
     size: Size,
+    mask: bool,
+    blurs: [u32; SLOT_COUNT],
     caps: ImportCaps,
     generation: u32,
 }
 
 impl SharedTarget {
-    /// Slots of `width` by `height` physical px on `gpu` (from [`Gpu::for_game`]) that the game
-    /// can open in one of the ways `caps` names.
+    /// Slots for a plate of `width` by `height` physical px on `gpu` (from [`Gpu::for_game`])
+    /// that the game can open in one of the ways `caps` names; with `mask`, each slot holds the
+    /// glass mask under the plate, as glass designs need (D078).
     ///
     /// # Errors
     /// Returns [`crate::Error::NoSharedMemory`] when the game can open no slot this GPU can
     /// share, and [`crate::Error::Share`] when the system refuses to create them.
-    pub fn new(gpu: &Gpu, width: u32, height: u32, caps: ImportCaps) -> Result<Self> {
-        let size = Size {
-            width: width.max(1),
-            height: height.max(1),
-        };
+    pub fn new(gpu: &Gpu, width: u32, height: u32, caps: ImportCaps, mask: bool) -> Result<Self> {
+        let size = plate_size(width, height);
         Ok(Self {
-            slots: backend::Slots::new(gpu, size, caps)?,
+            slots: backend::Slots::new(gpu, slot_size(size, mask), caps)?,
             ring: SlotRing::new(),
             size,
+            mask,
+            blurs: [0; SLOT_COUNT],
             caps,
             generation: 1,
         })
     }
 
-    /// The slots' size in physical px.
+    /// The plate's size in physical px.
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
         (self.size.width, self.size.height)
+    }
+
+    /// Whether each slot holds the glass mask under the plate.
+    #[must_use]
+    pub fn mask(&self) -> bool {
+        self.mask
     }
 
     /// Counts up each time the slots are made again.
@@ -130,19 +145,17 @@ impl SharedTarget {
         self.generation
     }
 
-    /// Makes the slots again at `width` by `height` when that is a new size; send the game the
-    /// new surface then.
+    /// Makes the slots again for a plate of `width` by `height`, with or without the mask, when
+    /// either changed; send the game the new surface then.
     ///
     /// # Errors
     /// Returns the errors of [`SharedTarget::new`]; the old slots stay on failure.
-    pub fn resize(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<()> {
-        let size = Size {
-            width: width.max(1),
-            height: height.max(1),
-        };
-        if size != self.size {
-            self.slots = backend::Slots::new(gpu, size, self.caps)?;
+    pub fn resize(&mut self, gpu: &Gpu, width: u32, height: u32, mask: bool) -> Result<()> {
+        let size = plate_size(width, height);
+        if size != self.size || mask != self.mask {
+            self.slots = backend::Slots::new(gpu, slot_size(size, mask), self.caps)?;
             self.size = size;
+            self.mask = mask;
             self.generation += 1;
             self.ring.renew();
         }
@@ -154,10 +167,13 @@ impl SharedTarget {
         self.ring.release(frame);
     }
 
-    /// The newest frame the GPU finished since the last call, for `Command::Ready`.
-    pub fn poll_ready(&mut self, gpu: &Gpu) -> Option<u64> {
+    /// The `Command::Ready` for the newest frame the GPU finished since the last call.
+    pub fn poll_ready(&mut self, gpu: &Gpu) -> Option<Command> {
         let completed = self.slots.completed(gpu);
-        self.ring.ready(completed)
+        self.ring.ready(completed).map(|frame| Command::Ready {
+            frame,
+            blur: self.blurs[slot_of(frame)],
+        })
     }
 
     pub(crate) fn next_frame(&mut self) -> Option<u64> {
@@ -183,9 +199,11 @@ impl SharedTarget {
         self.slots.record(encoder, slot_of(frame));
     }
 
-    /// Hands the slot to the game, right after the frame's commands are submitted.
-    pub(crate) fn finish(&mut self, gpu: &Gpu, frame: u64) -> Result<()> {
+    /// Hands the slot to the game, right after the frame's commands are submitted; `blur` is
+    /// the frame's blur behind glass, in slot px.
+    pub(crate) fn finish(&mut self, gpu: &Gpu, frame: u64, blur: u32) -> Result<()> {
         self.ring.drawn();
+        self.blurs[slot_of(frame)] = blur;
         self.slots.finish(gpu, slot_of(frame), frame)
     }
 
@@ -195,6 +213,7 @@ impl SharedTarget {
             size: self.size,
             format: self.slots.slot_format(),
             generation: self.generation,
+            mask: self.mask,
             memory,
         }
     }

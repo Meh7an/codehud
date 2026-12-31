@@ -96,7 +96,7 @@ fn run(memfd_only: bool) -> Outcome {
     let mut stream = connect(&socket)?;
     let hello = expect_hello(&mut stream)?;
     let mut plate = PlateSide::new(&hello)?;
-    plate.draw_scenes()?;
+    let readies = plate.draw_scenes()?;
     let desc = plate.target.surface(process::id());
     let kind = match desc.memory {
         SurfaceMemory::OpaqueFd { .. } => "opaque fd",
@@ -114,8 +114,8 @@ fn run(memfd_only: bool) -> Outcome {
         &plate.target.fds(),
     )
     .map_err(context("sending the surface"))?;
-    for frame in [1, 2] {
-        Command::Ready { frame }
+    for ready in readies {
+        ready
             .write_to(&mut stream)
             .map_err(context("sending Ready"))?;
     }
@@ -346,7 +346,7 @@ pub(crate) fn game(args: &[String]) -> Outcome {
     let mut stdout = io::stdout().lock();
     for _ in 0..2 {
         let frame = match Command::read_from(&mut &stream).map_err(context("reading a command"))? {
-            Some(Command::Ready { frame }) => frame,
+            Some(Command::Ready { frame, .. }) => frame,
             other => return Err(format!("expected Ready, got {other:?}")),
         };
         let slot = (frame % SLOT_COUNT as u64) as usize;
@@ -354,7 +354,7 @@ pub(crate) fn game(args: &[String]) -> Outcome {
             SurfaceMemory::OpaqueFd { slot_bytes } => {
                 expect_eq("fds", fds.len(), SLOT_COUNT)?;
                 let fd = fds[slot].take().ok_or("a slot was read twice")?;
-                game.read(&import(&game, fd, desc.size, slot_bytes)?)?
+                game.read(&import(&game, fd, desc.slot_size(), slot_bytes)?)?
             }
             SurfaceMemory::MemFd { slot_bytes } => {
                 expect_eq("fds", fds.len(), 1)?;

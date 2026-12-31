@@ -146,6 +146,9 @@ pub struct Shape {
     pub gloss: Option<Gloss>,
     /// The opacity of the whole shape.
     pub opacity: f32,
+    /// Whether what lies behind the box is blurred, as glass: by the system on the desktop, by
+    /// the in-game component through the slot's mask inside a game (D078).
+    pub glass: bool,
 }
 
 impl Shape {
@@ -159,7 +162,15 @@ impl Shape {
             shadows: Vec::new(),
             gloss: None,
             opacity: 1.0,
+            glass: false,
         }
+    }
+
+    /// This shape as glass.
+    #[must_use]
+    pub fn glass(mut self) -> Self {
+        self.glass = true;
+        self
     }
 
     /// This shape filled with `fill`.
@@ -294,6 +305,20 @@ pub(crate) fn instances(shape: &Shape, space: Space, out: &mut Vec<Instance>) {
     }
 }
 
+/// The quad that draws how much of each px `shape`'s box covers, at its opacity, into a glass
+/// mask.
+pub(crate) fn mask_instance(shape: &Shape, space: Space) -> Instance {
+    let mut out = Vec::with_capacity(1);
+    instances(
+        &Shape::new(shape.rect, shape.outline)
+            .fill(Fill::Solid(Color::WHITE))
+            .opacity(shape.opacity),
+        space,
+        &mut out,
+    );
+    out[0]
+}
+
 /// The pipeline that draws [`Instance`]s with premultiplied blending.
 pub(crate) struct ShapePipeline {
     pipeline: wgpu::RenderPipeline,
@@ -401,6 +426,26 @@ mod tests {
         let modes: Vec<f32> = out.iter().map(|instance| instance.params[0]).collect();
         assert_eq!(modes, [MODE_OUTER, MODE_SOLID, MODE_INSET]);
         assert_eq!(out[0].shape[2], 4.0, "the rim's spread is in physical px");
+    }
+
+    #[test]
+    fn test_mask_instance_covers_the_box_in_white_at_its_opacity() {
+        let shape = plate()
+            .shadow(BoxShadow::rim(Color::TRANSPARENT, 2.0))
+            .opacity(0.5)
+            .glass();
+
+        let instance = mask_instance(
+            &shape,
+            Space {
+                scale: 2.0,
+                offset: Point::default(),
+            },
+        );
+
+        assert_eq!(instance.params[..2], [MODE_SOLID, 0.5]);
+        assert_eq!(instance.color0, [1.0; 4]);
+        assert_eq!(instance.rect, [20.0, 20.0, 200.0, 100.0]);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 mod color;
 mod fonts;
+mod game_composite;
 mod gpu;
 mod icons;
 mod jelly;
@@ -21,6 +22,7 @@ mod target;
 mod text;
 
 pub use color::Color;
+pub use game_composite::GameCompositor;
 pub use gpu::Gpu;
 pub use icons::Icon;
 pub use jelly::{Blob, Jelly, JellyStyle, JellyTone};
