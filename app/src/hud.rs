@@ -1,6 +1,6 @@
 //! The app on macOS, until the HUD itself exists (M5.1): the sessions engine, the tray icon, the
 //! controller read in the background, the keyboard summon, game detection, and the corner window
-//! with its stand-in plate, shown while the HUD is open. The input model aims over a ring of the
+//! with the renderer's plate, shown while the HUD is open. The input model aims over a ring of the
 //! current chats; every intent goes to the log, and a pick on a chat brings its terminal forward.
 
 mod app;

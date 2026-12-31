@@ -12,6 +12,7 @@ use codehud_core::{
     corner::{CornerWindow, GameFront, Look, Plate, Presence, Rect},
     tray::{self, FrontGame, TrayAction, TrayStatus},
 };
+use codehud_render::FrameStatus;
 use codehud_shared::{ConnectionStatus, Event, GamePolicy, Session, SessionId, SessionState};
 use objc2::{MainThreadMarker, rc::Retained};
 use winit::{
@@ -32,7 +33,7 @@ use super::{
 };
 use crate::corner::{
     layout,
-    stand_in::{Frame, StandIn},
+    plate::{self, PlateView},
     watch::{self, Signal, Watcher},
     window::MacCornerWindow,
 };
@@ -55,7 +56,7 @@ struct LastStick {
 /// Everything made once the event loop runs.
 struct Open {
     corner: MacCornerWindow,
-    stand_in: StandIn,
+    plate: PlateView,
     tray: Tray,
     shortcut: Option<Shortcut>,
     service: GameService<MacGames>,
@@ -149,8 +150,13 @@ impl HudApp {
         let look = Look::new(&self.settings, watch::system_look(false));
         let (placement, content) = layout(&self.settings, &look);
         let mut corner = MacCornerWindow::open(event_loop, placement, content)?;
-        let stand_in = StandIn::new(corner.plate_view(), corner.window().inner_size())?;
-        self.log.line(stand_in.report());
+        let plate = PlateView::new(
+            corner.plate_view(),
+            corner.window().inner_size(),
+            &look,
+            self.settings.general.design(),
+        )?;
+        self.log.line(plate.report());
         corner.set_click_through(true);
         corner.set_presence(Presence::SteppedAside);
         let proxy = self.proxy.clone();
@@ -193,7 +199,7 @@ impl HudApp {
         self.front_app = watch::frontmost();
         self.open = Some(Open {
             corner,
-            stand_in,
+            plate,
             tray,
             shortcut,
             service,
@@ -253,7 +259,7 @@ impl HudApp {
         };
         if open.corner.presence() != Some(presence) {
             open.corner.set_presence(presence);
-            self.log.line(format_args!("stand-in plate {presence:?}"));
+            self.log.line(format_args!("plate {presence:?}"));
         }
     }
 
@@ -581,12 +587,17 @@ impl HudApp {
         {
             return Ok(());
         }
-        let (placement, _) = layout(&self.settings, look);
-        let scale = placement.scale * open.corner.window().scale_factor();
-        match open.stand_in.draw(&look.plate, scale)? {
-            Frame::Drawn => self.frames += 1,
-            Frame::Outdated => open.corner.request_redraw(),
-            Frame::Occluded | Frame::TimedOut => {}
+        let design = self.settings.general.design();
+        let (placement, content) = layout(&self.settings, look);
+        let scene = plate::plate_scene(look, design, content);
+        let backing_scale = open.corner.window().scale_factor();
+        match open
+            .plate
+            .draw(&scene, look, design, placement.scale, backing_scale)?
+        {
+            FrameStatus::Drawn => self.frames += 1,
+            FrameStatus::Outdated => open.corner.request_redraw(),
+            _ => {}
         }
         Ok(())
     }
@@ -665,7 +676,7 @@ impl ApplicationHandler<UserEvent> for HudApp {
             }
             WindowEvent::Resized(size) => {
                 if let Some(open) = &mut self.open {
-                    open.stand_in.resize(size);
+                    open.plate.resize(size);
                     open.corner.request_redraw();
                 }
             }

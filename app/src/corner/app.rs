@@ -6,6 +6,7 @@ use codehud_core::{
     corner::{CornerWindow, GameFront, Look, Placement, Plate, Rect, Size, ring_square},
     theme::{self, DesignId},
 };
+use codehud_render::FrameStatus;
 use codehud_shared::{Event, ExcludedBy, GameIdentity, GamePolicy};
 use objc2::{MainThreadMarker, rc::Retained};
 use winit::{
@@ -17,7 +18,7 @@ use winit::{
 
 use super::{
     Command, GameRole, HELP, UserEvent,
-    stand_in::{Frame, StandIn},
+    plate::{self, PlateView},
     watch::{self, Signal, Watcher},
     window::MacCornerWindow,
 };
@@ -32,7 +33,7 @@ const CORNERS: [Corner; 4] = [
 /// The window and what it shows, once the event loop has started.
 struct Open {
     corner: MacCornerWindow,
-    stand_in: StandIn,
+    plate: PlateView,
     _watcher: Retained<Watcher>,
 }
 
@@ -94,8 +95,13 @@ impl CornerApp {
         let look = Look::new(&self.settings, watch::system_look(false));
         let (placement, content) = layout(&self.settings, &look);
         let mut corner = MacCornerWindow::open(event_loop, placement, content)?;
-        let stand_in = StandIn::new(corner.plate_view(), corner.window().inner_size())?;
-        self.log(stand_in.report());
+        let plate = PlateView::new(
+            corner.plate_view(),
+            corner.window().inner_size(),
+            &look,
+            self.settings.general.design(),
+        )?;
+        self.log(plate.report());
         self.click_through = corner.set_click_through(false);
         let proxy = self.proxy.clone();
         let watcher = Watcher::start(
@@ -107,7 +113,7 @@ impl CornerApp {
         self.front_app = watch::frontmost();
         self.open = Some(Open {
             corner,
-            stand_in,
+            plate,
             _watcher: watcher,
         });
         self.apply();
@@ -321,14 +327,20 @@ impl CornerApp {
         {
             return Ok(());
         }
-        let scale = placement.scale * open.corner.window().scale_factor();
-        let frame = open.stand_in.draw(&look.plate, scale)?;
+        let design = self.settings.general.design();
+        let (_, content) = layout(&self.settings, look);
+        let mut scene = plate::plate_scene(look, design, content);
+        plate::add_sample(&mut scene, look, design, content);
+        let backing_scale = open.corner.window().scale_factor();
+        let frame = open
+            .plate
+            .draw(&scene, look, design, placement.scale, backing_scale)?;
         match frame {
-            Frame::Drawn => self.frames += 1,
-            Frame::Outdated => open.corner.request_redraw(),
-            Frame::Occluded | Frame::TimedOut => {}
+            FrameStatus::Drawn => self.frames += 1,
+            FrameStatus::Outdated => open.corner.request_redraw(),
+            _ => {}
         }
-        if frame != Frame::Drawn {
+        if frame != FrameStatus::Drawn {
             self.log(format_args!("frame skipped: {frame:?}"));
         }
         Ok(())
@@ -372,7 +384,7 @@ impl ApplicationHandler<UserEvent> for CornerApp {
             }
             WindowEvent::Resized(size) => {
                 if let Some(open) = &mut self.open {
-                    open.stand_in.resize(size);
+                    open.plate.resize(size);
                     open.corner.request_redraw();
                 }
             }

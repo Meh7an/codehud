@@ -1,12 +1,12 @@
-//! `codehud corner`: the corner window with a stand-in plate, for development and manual checks
-//! before the HUD exists. It reads the settings and never saves them; one command per line
-//! changes them in memory (`help` lists them), and `game` makes a running app count as a game,
-//! since macOS has no game detector before M7.4.
+//! `codehud corner`: the corner window with the renderer's plate and a sample of the renderer
+//! on it, for development and manual checks before the HUD exists. It reads the settings and
+//! never saves them; one command per line changes them in memory (`help` lists them), and
+//! `game` makes a running app count as a game, since macOS has no game detector before M7.4.
 
 mod app;
 mod glass;
 mod panel;
-pub(crate) mod stand_in;
+pub(crate) mod plate;
 pub(crate) mod watch;
 pub(crate) mod window;
 

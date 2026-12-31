@@ -49,30 +49,30 @@
   }
 }
 
-/* Reduced transparency: glass becomes the solid tone recipe (D019). */
+/* Reduced transparency: glass becomes the solid tone recipe (D019; tokens hud.glass.fallback, D073). */
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --hud-glass-opacity: var(--hud-tone-opacity);
-    --hud-glass-blur: 0px;
+    --hud-glass-opacity: var(--hud-glass-fallback-opacity);
+    --hud-glass-blur: var(--hud-glass-fallback-blur);
   }
 }
 
-/* Reduced motion: every move becomes a short fade (D022). Motion off (a setting) stops all motion. */
+/* Reduced motion: every move becomes a short fade (D022). Motion off (a setting) stops all motion. Tokens motion.reduced and motion.off (D073). */
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --motion-spring-spatial: var(--duration-fade);
-    --motion-spring-effects: var(--duration-fade);
-    --motion-stagger: 0ms;
-    --motion-aim-scale: 1;
-    --motion-jelly: 0;
+    --motion-spring-spatial: var(--motion-duration-reduced);
+    --motion-spring-effects: var(--motion-duration-reduced);
+    --motion-stagger: var(--motion-reduced-stagger);
+    --motion-aim-scale: var(--motion-reduced-aim-scale);
+    --motion-jelly: var(--motion-reduced-jelly);
   }
 }
 
 [data-motion="off"] {
-  --motion-spring-spatial: 0ms;
-  --motion-spring-effects: 0ms;
-  --motion-duration-reduced: 0ms;
-  --motion-stagger: 0ms;
-  --motion-aim-scale: 1;
-  --motion-jelly: 0;
+  --motion-spring-spatial: var(--motion-off-duration);
+  --motion-spring-effects: var(--motion-off-duration);
+  --motion-duration-reduced: var(--motion-off-duration);
+  --motion-stagger: var(--motion-off-stagger);
+  --motion-aim-scale: var(--motion-off-aim-scale);
+  --motion-jelly: var(--motion-off-jelly);
 }
