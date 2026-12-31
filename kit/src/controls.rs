@@ -1,8 +1,14 @@
 //! The window controls, each drawn as the component sheet draws it.
 
+mod banner;
 mod button;
+mod preview;
+mod remap;
 mod segmented;
+mod select;
 mod sidebar_item;
+mod slider;
+mod steps;
 mod switch;
 
 use codehud_core::theme::{IconWeight, TypeStyle};
@@ -10,9 +16,15 @@ use codehud_render::{
     Align, Color, Icon, IconRun, Layer, MeasureText, Point, Rect, Scene, Size, TextBlock, Transform,
 };
 
+pub use banner::StatusBanner;
 pub use button::{Button, ButtonKind};
+pub use preview::{ChangePreview, DiffKind, DiffLine};
+pub use remap::{BindingPart, Captured, RemapField};
 pub use segmented::Segmented;
+pub use select::Select;
 pub use sidebar_item::SidebarItem;
+pub use slider::{Format, Slider};
+pub use steps::SetupSteps;
 pub use switch::Switch;
 
 use crate::{control::outline, look::Look, state::Visual};

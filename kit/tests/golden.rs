@@ -8,10 +8,14 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use codehud_core::theme::{DesignId, Theme, Tokens, text, tokens};
+use codehud_core::{
+    ControllerFamily, DeviceId, InputEvent, Key, KeyInput, Modifiers, PadButton,
+    theme::{DesignId, Theme, Tokens, text, tokens},
+};
 use codehud_kit::{
-    Button, ButtonKind, Control, Device, Id, Kit, Look, PointerEvent, Segmented, SidebarItem,
-    Status, Switch,
+    BindingPart, Button, ButtonKind, ChangePreview, Control, Device, DiffLine, Id, Kit, Look,
+    PointerEvent, RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, Status,
+    StatusBanner, Switch,
 };
 use codehud_render::{
     Align, Color, Fill, Frame, Gpu, Icon, Motion, OffscreenTarget, Outline, Point, Rect, Renderer,
@@ -176,28 +180,44 @@ fn apply(kit: &mut Kit, id: Id, part: usize, rect: Rect, input: Input, start: In
         }
         Input::Pressed => {
             kit.pointer(PointerEvent::Down(center), start);
-            kit.pointer(PointerEvent::Moved(Point::new(-100.0, -100.0)), start);
+            kit.pointer(PointerEvent::Moved(AWAY), start);
         }
     }
 }
 
-fn step_right(device: Device) -> codehud_core::InputEvent {
+fn step_right(device: Device) -> InputEvent {
+    press(device, PadButton::DpadRight, Key::Right, true)
+}
+
+fn step_up(device: Device) -> InputEvent {
+    press(device, PadButton::DpadUp, Key::Up, true)
+}
+
+fn confirm(device: Device, down: bool) -> InputEvent {
+    press(device, ControllerFamily::Other.confirm(), Key::Enter, down)
+}
+
+/// `button` on a controller, or `key` on the keyboard.
+fn press(device: Device, button: PadButton, key: Key, down: bool) -> InputEvent {
     if device == Device::Controller {
-        codehud_core::InputEvent::PadButton {
-            device: codehud_core::DeviceId(1),
-            button: codehud_core::PadButton::DpadRight,
-            down: true,
+        InputEvent::PadButton {
+            device: DeviceId(1),
+            button,
+            down,
         }
     } else {
-        codehud_core::InputEvent::Key(codehud_core::KeyInput {
-            key: Some(codehud_core::Key::Right),
-            down: true,
+        InputEvent::Key(KeyInput {
+            key: Some(key),
+            down,
             repeat: false,
-            modifiers: codehud_core::Modifiers::default(),
+            modifiers: Modifiers::default(),
             text: None,
         })
     }
 }
+
+/// Where the pointer goes to show nothing under it.
+const AWAY: Point = Point::new(-100.0, -100.0);
 
 fn buttons(theme: Theme, name: &str) {
     let mut sheet = Sheet::new(theme, Size::new(340.0, 168.0));
@@ -359,6 +379,426 @@ fn sidebar(theme: Theme, name: &str) {
     sheet.place(&mut kit, current, origin);
     sheet.finish(&[&kit]);
     sheet.draw(name);
+}
+
+fn corner_select(selected: usize) -> Select {
+    let corners = [
+        text::settings_corner_top_left(),
+        text::settings_corner_top_right(),
+        text::settings_corner_bottom_left(),
+        text::settings_corner_bottom_right(),
+    ];
+    Select::new(
+        text::settings_corner_label(),
+        corners.map(str::to_owned).to_vec(),
+        selected,
+    )
+}
+
+fn selects(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(200.0, 64.0));
+    let start = sheet.start;
+    for input in INPUTS {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(corner_select(3));
+        let rect = sheet.place(&mut kit, id, origin);
+        apply(&mut kit, id, 0, rect, input, start);
+        sheet.finish(&[&kit]);
+    }
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let done = kit.add(corner_select(3));
+    kit.set_status(done, Status::Done, start);
+    sheet.place(&mut kit, done, origin);
+    sheet.finish(&[&kit]);
+    sheet.draw(name);
+}
+
+/// The open list, as the sheet's "Select, open list" row: nothing under the pointer, the
+/// pointer over Top right, Top left aimed, focused and pressed; done, Top left picked.
+fn open_selects(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(200.0, 224.0));
+    let start = sheet.start;
+    for input in INPUTS {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(corner_select(3));
+        let field = sheet.place(&mut kit, id, origin);
+        match input {
+            Input::Aimed | Input::Focused => {
+                let device = if input == Input::Aimed {
+                    Device::Controller
+                } else {
+                    Device::Keyboard
+                };
+                kit.focus(id, device, start);
+                kit.input(&confirm(device, true), start);
+                kit.input(&confirm(device, false), start);
+                for _ in 0..3 {
+                    kit.input(&step_up(device), start);
+                }
+            }
+            _ => {
+                kit.pointer(PointerEvent::Down(field.center()), start);
+                kit.pointer(PointerEvent::Up(field.center()), start);
+                let rows = kit.control::<Select>(id).expect("a select").parts();
+                if input == Input::PointerOver {
+                    kit.pointer(PointerEvent::Moved(rows[2].center()), start);
+                } else if input == Input::Pressed {
+                    kit.pointer(PointerEvent::Down(rows[1].center()), start);
+                    kit.pointer(PointerEvent::Moved(AWAY), start);
+                } else {
+                    kit.pointer(PointerEvent::Moved(AWAY), start);
+                }
+            }
+        }
+        sheet.finish(&[&kit]);
+    }
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let done = kit.add(corner_select(0));
+    kit.set_status(done, Status::Done, start);
+    sheet.place(&mut kit, done, origin);
+    sheet.finish(&[&kit]);
+    sheet.draw(name);
+}
+
+fn size_value(value: i32) -> String {
+    text::settings_size_value(&value.to_string())
+}
+
+fn hud_size() -> Slider {
+    Slider::new(text::settings_size_label(), 50, 150, 10, 100, size_value)
+}
+
+fn sliders(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(232.0, 56.0));
+    let start = sheet.start;
+    for input in INPUTS {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(hud_size());
+        let rect = sheet.place(&mut kit, id, origin);
+        if input == Input::Pressed {
+            kit.pointer(PointerEvent::Down(rect.center()), start);
+            kit.control_mut::<Slider>(id)
+                .expect("a slider")
+                .set_value(100);
+            kit.pointer(PointerEvent::Left, start);
+        } else {
+            apply(&mut kit, id, 0, rect, input, start);
+        }
+        sheet.finish(&[&kit]);
+    }
+    for status in [Status::Disabled, Status::Done] {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(hud_size());
+        kit.set_status(id, status, start);
+        sheet.place(&mut kit, id, origin);
+        sheet.finish(&[&kit]);
+    }
+    sheet.draw(name);
+}
+
+/// The summon's keys (D069) as a sample label the bundled fonts draw on every system; the
+/// sheet's ⌃⇧ symbols need a font the design does not name yet.
+fn summon_glyph() -> String {
+    "Ctrl+Shift+Space".to_owned()
+}
+
+fn summon_field() -> RemapField {
+    RemapField::new(
+        text::settings_controls_summon(),
+        vec![
+            BindingPart::Glyph("R3".to_owned()),
+            BindingPart::Word(text::settings_controls_hold().to_owned()),
+            BindingPart::Glyph(summon_glyph()),
+        ],
+    )
+}
+
+fn field_rect(kit: &Kit, id: Id) -> Rect {
+    kit.control::<RemapField>(id)
+        .expect("a remap field")
+        .parts()[0]
+}
+
+fn remaps(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(420.0, 152.0));
+    let start = sheet.start;
+    for input in INPUTS {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(summon_field());
+        sheet.place(&mut kit, id, origin);
+        let field = field_rect(&kit, id);
+        apply(&mut kit, id, 0, field, input, start);
+        sheet.finish(&[&kit]);
+    }
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let waiting = kit.add(summon_field());
+    sheet.place(&mut kit, waiting, origin);
+    let field = field_rect(&kit, waiting);
+    kit.pointer(PointerEvent::Down(field.center()), start);
+    kit.pointer(PointerEvent::Up(field.center()), start);
+    kit.pointer(PointerEvent::Moved(AWAY), start);
+    sheet.finish(&[&kit]);
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let mut clash = RemapField::new(
+        text::settings_controls_summon(),
+        vec![BindingPart::Glyph("Y".to_owned())],
+    );
+    clash.set_note(Some(text::settings_controls_conflict("Y")));
+    let clash = kit.add(clash);
+    kit.set_status(clash, Status::Error, start);
+    let rect = sheet.place(&mut kit, clash, origin);
+    let swap = kit.add(Button::new(
+        text::settings_controls_swap(),
+        ButtonKind::Secondary,
+    ));
+    let below = Point::new(origin.x, rect.y + rect.height + sheet.tokens.space.stack.xs);
+    sheet.place(&mut kit, swap, below);
+    sheet.finish(&[&kit]);
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let mut saved = summon_field();
+    saved.set_note(Some(text::settings_ring_saved().to_owned()));
+    let saved = kit.add(saved);
+    kit.set_status(saved, Status::Done, start);
+    sheet.place(&mut kit, saved, origin);
+    sheet.finish(&[&kit]);
+    sheet.draw(name);
+}
+
+/// One banner in its own window, focused if asked, with its owner's button when `action`
+/// names one.
+fn banner_cell(
+    sheet: &mut Sheet,
+    banner: StatusBanner,
+    status: Status,
+    focused: bool,
+    action: Option<&str>,
+) {
+    let start = sheet.start;
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let id = kit.add(banner);
+    kit.set_status(id, status, start);
+    let button = action.map(|label| {
+        let button = kit.add(Button::new(label, ButtonKind::Secondary).on_banner());
+        let size = kit.measure(button, &mut sheet.renderer);
+        kit.control_mut::<StatusBanner>(id)
+            .expect("a banner")
+            .set_action(Some(size));
+        button
+    });
+    sheet.place(&mut kit, id, origin);
+    if let Some(button) = button {
+        let slot = kit
+            .control::<StatusBanner>(id)
+            .expect("a banner")
+            .action_rect()
+            .expect("room for the button");
+        kit.place(button, slot, &mut sheet.renderer);
+    }
+    if focused {
+        kit.focus(id, Device::Keyboard, start);
+    }
+    sheet.finish(&[&kit]);
+}
+
+fn banners(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(460.0, 92.0));
+    for focused in [false, true] {
+        let banner = StatusBanner::new(text::settings_voice_no_mic(), Icon::Microphone);
+        banner_cell(&mut sheet, banner, Status::Ready, focused, None);
+    }
+    let reconnecting = StatusBanner::new(text::settings_connection_reconnecting(), Icon::Plugs);
+    banner_cell(&mut sheet, reconnecting, Status::Working, false, None);
+    let lost = StatusBanner::new(text::settings_connection_lost(), Icon::Plugs);
+    banner_cell(&mut sheet, lost, Status::Error, false, None);
+    let connected = StatusBanner::new(text::settings_connection_connected("2.4.1"), Icon::Plugs);
+    banner_cell(&mut sheet, connected, Status::Done, false, None);
+    for focused in [false, true] {
+        let linux = StatusBanner::new(text::games_linux_banner(), Icon::Keyboard);
+        let action = (!focused).then_some(text::input_allow_button());
+        banner_cell(&mut sheet, linux, Status::Ready, focused, action);
+    }
+    let allowing = StatusBanner::new(text::input_allow_working(), Icon::Keyboard);
+    banner_cell(&mut sheet, allowing, Status::Working, false, None);
+    let refused = StatusBanner::new(text::input_allow_failed(), Icon::WarningCircle);
+    banner_cell(&mut sheet, refused, Status::Error, false, None);
+    let allowed = StatusBanner::new(text::input_allow_relogin(), Icon::Keyboard);
+    banner_cell(&mut sheet, allowed, Status::Done, false, None);
+    sheet.draw(name);
+}
+
+fn setup_steps() -> SetupSteps {
+    SetupSteps::new(
+        [
+            text::setup_step_find(),
+            text::setup_step_connect(),
+            text::setup_step_try(),
+            text::setup_step_games(),
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    )
+}
+
+fn steps(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(460.0, 64.0));
+    let start = sheet.start;
+    let cells = [
+        (0, Status::Ready, false),
+        (0, Status::Ready, true),
+        (1, Status::Working, false),
+        (1, Status::Error, false),
+        (3, Status::Done, false),
+    ];
+    for (current, status, focused) in cells {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let mut stepper = setup_steps();
+        stepper.set_current(current);
+        let id = kit.add(stepper);
+        kit.set_status(id, status, start);
+        sheet.place(&mut kit, id, origin);
+        if focused {
+            kit.focus(id, Device::Keyboard, start);
+        }
+        sheet.finish(&[&kit]);
+    }
+    sheet.draw(name);
+}
+
+/// The hook entry Setup adds for one event, as the sheet shows it (D063).
+fn hook_entry(event: &str) -> Vec<DiffLine> {
+    let hook = "/Applications/CodeHUD.app/Contents/MacOS/codehud-hook";
+    vec![
+        DiffLine::added(format!("    \"{event}\": [")),
+        DiffLine::added("      {"),
+        DiffLine::added("        \"hooks\": ["),
+        DiffLine::added("          {"),
+        DiffLine::added("            \"type\": \"command\","),
+        DiffLine::added(format!("            \"command\": \"{hook}\",")),
+        DiffLine::added("            \"args\": [],"),
+        DiffLine::added("            \"timeout\": 10"),
+        DiffLine::added("          }"),
+        DiffLine::added("        ]"),
+        DiffLine::added("      }"),
+        DiffLine::added("    ],"),
+    ]
+}
+
+fn connect_change() -> ChangePreview {
+    let mut lines = vec![DiffLine::same("  \"hooks\": {")];
+    lines.extend(hook_entry("SessionStart"));
+    lines.extend(hook_entry("SessionEnd"));
+    let mut preview = ChangePreview::new(SAMPLE_PATH, lines);
+    preview.set_backup_note(Some(text::connection_backup_note().to_owned()));
+    preview
+}
+
+/// The update the sheet shows for a moved CodeHUD: one hook path removed, one added.
+fn update_change() -> ChangePreview {
+    let moved = "/Users/sam/Downloads/CodeHUD.app/Contents/MacOS/codehud-hook";
+    let hook = "/Applications/CodeHUD.app/Contents/MacOS/codehud-hook";
+    let lines = vec![
+        DiffLine::same("    \"Stop\": ["),
+        DiffLine::same("      {"),
+        DiffLine::same("        \"hooks\": ["),
+        DiffLine::same("          {"),
+        DiffLine::same("            \"type\": \"command\","),
+        DiffLine::removed(format!("            \"command\": \"{moved}\",")),
+        DiffLine::added(format!("            \"command\": \"{hook}\",")),
+        DiffLine::same("            \"args\": [],"),
+        DiffLine::same("            \"timeout\": 10"),
+    ];
+    let mut preview = ChangePreview::new(SAMPLE_PATH, lines);
+    preview.set_backup_note(Some(text::connection_backup_note().to_owned()));
+    preview
+}
+
+/// The change preview box: at rest, the pointer over it and focused (both show the scroll
+/// bar), failed, done, and the update with a removed line.
+fn previews(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(512.0, 404.0));
+    let start = sheet.start;
+    for input in [Input::Rest, Input::PointerOver, Input::Focused] {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(connect_change());
+        let rect = sheet.place(&mut kit, id, origin);
+        apply(&mut kit, id, 0, rect, input, start);
+        sheet.finish(&[&kit]);
+    }
+    let outcomes = [
+        (Status::Error, text::setup_apply_failed(SAMPLE_PATH)),
+        (Status::Done, text::setup_applied().to_owned()),
+    ];
+    for (status, note) in outcomes {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let mut preview = connect_change();
+        preview.set_note(Some(note));
+        let id = kit.add(preview);
+        kit.set_status(id, status, start);
+        sheet.place(&mut kit, id, origin);
+        sheet.finish(&[&kit]);
+    }
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let id = kit.add(update_change());
+    sheet.place(&mut kit, id, origin);
+    sheet.finish(&[&kit]);
+    sheet.draw(name);
+}
+
+#[test]
+fn test_golden_selects() {
+    selects(Theme::Light, "select-light");
+    selects(Theme::Dark, "select-dark");
+}
+
+#[test]
+fn test_golden_open_selects() {
+    open_selects(Theme::Light, "select-open-light");
+    open_selects(Theme::Dark, "select-open-dark");
+}
+
+#[test]
+fn test_golden_sliders() {
+    sliders(Theme::Light, "slider-light");
+    sliders(Theme::Dark, "slider-dark");
+}
+
+#[test]
+fn test_golden_remap_fields() {
+    remaps(Theme::Light, "remap-light");
+    remaps(Theme::Dark, "remap-dark");
+}
+
+#[test]
+fn test_golden_banners() {
+    banners(Theme::Light, "banner-light");
+    banners(Theme::Dark, "banner-dark");
+}
+
+#[test]
+fn test_golden_setup_steps() {
+    steps(Theme::Light, "steps-light");
+    steps(Theme::Dark, "steps-dark");
+}
+
+#[test]
+fn test_golden_change_previews() {
+    previews(Theme::Light, "preview-light");
+    previews(Theme::Dark, "preview-dark");
 }
 
 #[test]

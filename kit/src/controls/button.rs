@@ -31,6 +31,7 @@ pub enum ButtonKind {
 pub struct Button {
     label: String,
     kind: ButtonKind,
+    on_banner: bool,
     status: Status,
     note: Option<String>,
     rect: Rect,
@@ -44,11 +45,20 @@ impl Button {
         Self {
             label: label.into(),
             kind,
+            on_banner: false,
             status: Status::Ready,
             note: None,
             rect: Rect::default(),
             label_size: Size::default(),
         }
+    }
+
+    /// Draws it as a status banner's action: a secondary button at rest takes
+    /// `color.surface.default` in a thin `border.subtle` ring, to stand on the banner.
+    #[must_use]
+    pub fn on_banner(mut self) -> Self {
+        self.on_banner = true;
+        self
     }
 
     /// What it reads.
@@ -145,6 +155,9 @@ impl Control for Button {
             (_, ButtonKind::Secondary) if visual.pointer_over => {
                 (Some(colors.surface.control_hover), colors.fg.default)
             }
+            (_, ButtonKind::Secondary) if self.on_banner => {
+                (Some(colors.surface.default), colors.fg.default)
+            }
             (_, ButtonKind::Secondary) => (Some(colors.surface.control), colors.fg.default),
             (_, ButtonKind::Danger) => (Some(colors.status.danger.mark), colors.status.danger.on),
         };
@@ -167,6 +180,14 @@ impl Control for Button {
                 shape = shape.shadow(BoxShadow::ring(
                     Color::token(colors.status.danger.on),
                     tokens.border.width.focus,
+                ));
+            }
+            Status::Ready
+                if self.on_banner && self.kind == ButtonKind::Secondary && !visual.pointer_over =>
+            {
+                shape = shape.shadow(BoxShadow::ring(
+                    Color::token(colors.border.subtle),
+                    tokens.border.width.thin,
                 ));
             }
             _ => {}

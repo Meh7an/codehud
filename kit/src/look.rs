@@ -20,6 +20,8 @@ pub struct Look {
     pub spin: Duration,
     /// The curve scale changes follow (`motion.spring.spatial`).
     pub spatial: Curve,
+    /// The curve color and opacity changes follow (`motion.spring.effects`).
+    pub effects: Curve,
     /// How long a held D-pad or stick waits before it steps again (`timing.repeat-delay`).
     pub repeat_delay: Duration,
     /// How often a held D-pad or stick steps after the delay (`timing.repeat-interval`).
@@ -61,6 +63,7 @@ impl Look {
             thumb_press_scale,
             spin,
             spatial: Curve::spatial(tokens, motion),
+            effects: Curve::effects(tokens, motion),
             repeat_delay: tokens.timing.repeat_delay,
             repeat_interval: tokens.timing.repeat_interval,
         }

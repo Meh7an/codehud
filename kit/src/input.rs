@@ -17,6 +17,16 @@ pub enum PointerEvent {
     Down(Point),
     /// The primary button came up here.
     Up(Point),
+    /// The wheel or a trackpad scrolled over `at` by `dx` and `dy` logical px: positive shows
+    /// what lies further right and further down.
+    Wheel {
+        /// Where the pointer is.
+        at: Point,
+        /// The horizontal distance.
+        dx: f32,
+        /// The vertical distance.
+        dy: f32,
+    },
 }
 
 /// The kind of device that moved the cursor last, which decides how the cursor shows: aimed
@@ -34,10 +44,14 @@ pub enum Device {
 
 /// Which way a step goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Direction {
+pub enum Direction {
+    /// Up the window.
     Up,
+    /// Down the window.
     Down,
+    /// Toward the start of a line.
     Left,
+    /// Toward its end.
     Right,
 }
 
@@ -50,6 +64,10 @@ pub(crate) enum Nav {
     Previous,
     /// An arrow, the D-pad or the right stick.
     Step(Direction),
+    /// Page Up (`Up`) or Page Down (`Down`).
+    Page(Direction),
+    /// Home (`Up`) or End (`Down`).
+    Edge(Direction),
     /// Return, Space or the confirm button went down.
     Press,
     /// It came up again.
@@ -107,6 +125,10 @@ impl Navigator {
                     (Key::Down, true, _) => Nav::Step(Direction::Down),
                     (Key::Left, true, _) => Nav::Step(Direction::Left),
                     (Key::Right, true, _) => Nav::Step(Direction::Right),
+                    (Key::PageUp, true, _) => Nav::Page(Direction::Up),
+                    (Key::PageDown, true, _) => Nav::Page(Direction::Down),
+                    (Key::Home, true, _) => Nav::Edge(Direction::Up),
+                    (Key::End, true, _) => Nav::Edge(Direction::Down),
                     (Key::Space | Key::Enter | Key::NumpadEnter, true, false) => Nav::Press,
                     (Key::Space | Key::Enter | Key::NumpadEnter, false, _) => Nav::Release,
                     (Key::Escape, true, false) => Nav::Back,
@@ -174,6 +196,32 @@ impl Navigator {
     /// When the next repeated step is due.
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
         self.held.map(|held| held.next)
+    }
+
+    /// Whether `event` is Escape or the back button going down, which closes what is open
+    /// before anything else sees it (D096).
+    pub(crate) fn is_back(&self, event: &InputEvent) -> bool {
+        match event {
+            InputEvent::Key(input) => input.key == Some(Key::Escape) && input.down && !input.repeat,
+            InputEvent::PadButton {
+                device,
+                button,
+                down: true,
+            } => {
+                let family = self
+                    .families
+                    .get(device)
+                    .copied()
+                    .unwrap_or(ControllerFamily::Other);
+                *button == family.back()
+            }
+            _ => false,
+        }
+    }
+
+    /// Forgets a held D-pad or stick, so it steps no more.
+    pub(crate) fn let_go(&mut self) {
+        self.held = None;
     }
 
     fn pad_button(

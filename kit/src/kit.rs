@@ -5,7 +5,7 @@ use codehud_core::InputEvent;
 use codehud_render::{Curve, MeasureText, Point, Rect, Scene, Size, Transition};
 
 use crate::{
-    control::{Control, Outcome, Paint, contains},
+    control::{Control, Nudge, Outcome, Paint, contains},
     input::{Device, Direction, Nav, Navigator, PointerEvent},
     look::Look,
     state::{State, Status, Visual},
@@ -21,9 +21,13 @@ pub struct Id(usize);
 pub enum Event {
     /// A control was used: a button pressed, a sidebar item picked.
     Activated(Id),
-    /// A control's value changed: a switch turned, a segment picked.
+    /// A control's value changed: a switch turned, a segment picked, a key captured.
     Changed(Id),
-    /// Escape or the back button.
+    /// A control opened: a select's list, or a remap field waiting for a key or button.
+    Opened(Id),
+    /// An open control closed without a change.
+    Closed(Id),
+    /// Escape or the back button, with nothing open.
     Back,
 }
 
@@ -58,6 +62,7 @@ pub struct Kit {
     cursor: Option<Spot>,
     hovered: Option<Spot>,
     pressed: Option<Press>,
+    grabbed: Option<usize>,
 }
 
 impl std::fmt::Debug for Kit {
@@ -84,6 +89,7 @@ impl Kit {
             cursor: None,
             hovered: None,
             pressed: None,
+            grabbed: None,
         }
     }
 
@@ -195,7 +201,7 @@ impl Kit {
             status,
             pointer_over: live && self.hovered == Some(spot),
             pressed: live && self.pressed.is_some_and(|press| press.spot == spot),
-            aimed: on_cursor && self.device == Device::Controller,
+            aimed: on_cursor && self.device == Device::Controller && entry.control.takes_aim(),
             focused: on_cursor && self.device == Device::Keyboard,
         }
     }
@@ -222,30 +228,56 @@ impl Kit {
         .unwrap_or(State::Default)
     }
 
-    /// Handles pointer input.
+    /// Handles pointer input. A press outside an open control only closes it.
     pub fn pointer(&mut self, event: PointerEvent, now: Instant) -> Vec<Event> {
         let mut events = Vec::new();
         match event {
-            PointerEvent::Moved(point) => self.hovered = self.hit(point),
+            PointerEvent::Moved(point) => {
+                self.hovered = self.hit(point);
+                if let Some(index) = self.grabbed {
+                    let outcome = self.entries[index].control.drag(point, now);
+                    self.report(index, outcome, &mut events, now);
+                }
+            }
             PointerEvent::Left => self.hovered = None,
             PointerEvent::Down(point) => {
-                self.hovered = self.hit(point);
-                if let Some(spot) = self.hovered.filter(|spot| self.takes_input(*spot)) {
+                let hit = self.hit(point);
+                self.hovered = hit;
+                if let Some(open) = self.open_index()
+                    && hit.is_none_or(|spot| spot.index != open)
+                {
+                    self.close(open, &mut events, now);
+                } else if let Some(spot) = hit.filter(|spot| self.takes_input(*spot)) {
                     self.device = Device::Pointer;
                     self.cursor = Some(spot);
-                    self.pressed = Some(Press {
-                        spot,
-                        by_pointer: true,
-                    });
+                    if self.entries[spot.index].control.takes_aim() {
+                        self.pressed = Some(Press {
+                            spot,
+                            by_pointer: true,
+                        });
+                    }
+                    let grab = self.entries[spot.index].control.grab(spot.part, point, now);
+                    if let Some(outcome) = grab {
+                        self.grabbed = Some(spot.index);
+                        self.report(spot.index, outcome, &mut events, now);
+                    }
                 }
             }
             PointerEvent::Up(point) => {
                 self.hovered = self.hit(point);
+                if let Some(index) = self.grabbed.take() {
+                    self.entries[index].control.release(now);
+                }
                 if let Some(press) = self.pressed.filter(|press| press.by_pointer) {
                     self.pressed = None;
                     if self.hovered == Some(press.spot) {
-                        self.activate(press.spot, &mut events);
+                        self.activate(press.spot, &mut events, now);
                     }
+                }
+            }
+            PointerEvent::Wheel { at, dx, dy } => {
+                if let Some(spot) = self.hit(at) {
+                    self.entries[spot.index].control.wheel(dx, dy, now);
                 }
             }
         }
@@ -253,47 +285,76 @@ impl Kit {
         events
     }
 
-    /// Handles a key or controller event.
+    /// Handles a key or controller event. While a control is open, Escape or the back button
+    /// closes it, and a control that captures input (the remap field) takes it first.
     pub fn input(&mut self, event: &InputEvent, now: Instant) -> Vec<Event> {
         let mut events = Vec::new();
+        if let Some(index) = self.open_index() {
+            if self.navigator.is_back(event) {
+                if let Some(device) = device_of(event) {
+                    self.device = device;
+                }
+                self.close(index, &mut events, now);
+                self.update_scales(now);
+                return events;
+            }
+            if let Some(outcome) = self.entries[index].control.capture(event, now) {
+                self.navigator.let_go();
+                self.report(index, outcome, &mut events, now);
+                self.update_scales(now);
+                return events;
+            }
+        }
         if let Some((device, nav)) = self.navigator.handle(event, now) {
             self.device = device;
-            self.navigate(nav, &mut events);
+            self.navigate(nav, &mut events, now);
         }
         self.update_scales(now);
         events
     }
 
-    /// Runs what is due by `now`: a held D-pad or stick stepping again.
+    /// Runs what is due by `now`: a held D-pad or stick stepping again, a control's own
+    /// timer.
     pub fn tick(&mut self, now: Instant) -> Vec<Event> {
         let mut events = Vec::new();
         if let Some(nav) = self.navigator.tick(now) {
-            self.navigate(nav, &mut events);
-            self.update_scales(now);
+            self.navigate(nav, &mut events, now);
         }
+        self.update_scales(now);
         events
     }
 
     /// When [`Self::tick`] next has something to do.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.navigator.next_deadline()
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.control.deadline())
+            .chain(self.navigator.next_deadline())
+            .min()
     }
 
-    /// Whether a frame drawn at `now` differs from the last one: a scale on its way, or a
-    /// spinner turning.
+    /// Whether a frame drawn at `now` differs from the last one: a scale on its way, a
+    /// spinner turning, or a control's own animation.
     #[must_use]
     pub fn animating(&self, now: Instant) -> bool {
         let spinning = !self.look.spin.is_zero();
         self.entries.iter().any(|entry| {
             (spinning && entry.control.status() == Status::Working)
                 || entry.scales.iter().any(|scale| !scale.is_done(now))
+                || entry.control.animating(now)
         })
     }
 
-    /// Draws every control into `scene` at `now`.
+    /// Draws every control into `scene` at `now`, an open one last so it lies over the
+    /// others.
     pub fn paint(&self, scene: &mut Scene, now: Instant) {
-        for (index, entry) in self.entries.iter().enumerate() {
+        let open = self.open_index();
+        let order = (0..self.entries.len())
+            .filter(|index| Some(*index) != open)
+            .chain(open);
+        for index in order {
+            let entry = &self.entries[index];
             let visuals: Vec<Visual> = (0..entry.scales.len())
                 .map(|part| self.visual(Id(index), part))
                 .collect();
@@ -353,29 +414,59 @@ impl Kit {
         }
     }
 
-    /// Acts on an AccessKit request: a click uses the control, a focus moves the cursor.
+    /// Acts on an AccessKit request: a click uses the control, a focus moves the cursor,
+    /// increment and decrement step a slider, scrolling pages a scrolling box.
     pub fn action(&mut self, request: &ActionRequest, now: Instant) -> Vec<Event> {
         let mut events = Vec::new();
         let Some(spot) = self.node_spot(request.target_node) else {
             return events;
         };
+        let nudge = match request.action {
+            Action::Increment => Some(Nudge::Step(Direction::Right)),
+            Action::Decrement => Some(Nudge::Step(Direction::Left)),
+            Action::ScrollUp => Some(Nudge::Page(Direction::Up)),
+            Action::ScrollDown => Some(Nudge::Page(Direction::Down)),
+            _ => None,
+        };
         match request.action {
-            Action::Click if self.takes_input(spot) => self.activate(spot, &mut events),
+            Action::Click if self.takes_input(spot) => self.activate(spot, &mut events, now),
             Action::Focus => {
                 self.cursor = Some(spot);
                 self.pressed = None;
             }
-            _ => {}
+            _ => {
+                if let Some(nudge) = nudge.filter(|_| self.takes_input(spot)) {
+                    let outcome = self.entries[spot.index].control.nudge(
+                        spot.part,
+                        nudge,
+                        Device::Keyboard,
+                        now,
+                    );
+                    if let Some(outcome) = outcome {
+                        self.report(spot.index, outcome, &mut events, now);
+                    }
+                }
+            }
         }
         self.update_scales(now);
         events
     }
 
-    fn navigate(&mut self, nav: Nav, events: &mut Vec<Event>) {
+    fn navigate(&mut self, nav: Nav, events: &mut Vec<Event>, now: Instant) {
         match nav {
-            Nav::Next => self.move_to_control(1),
-            Nav::Previous => self.move_to_control(-1),
-            Nav::Step(direction) => self.step(direction),
+            Nav::Next | Nav::Previous => {
+                if let Some(index) = self.open_index() {
+                    self.close(index, events, now);
+                }
+                self.move_to_control(if nav == Nav::Next { 1 } else { -1 });
+            }
+            Nav::Step(direction) => self.step(direction, events, now),
+            Nav::Page(direction) => {
+                self.nudge(Nudge::Page(direction), events, now);
+            }
+            Nav::Edge(direction) => {
+                self.nudge(Nudge::Edge(direction), events, now);
+            }
             Nav::Press => {
                 self.pressed = self
                     .cursor
@@ -389,19 +480,43 @@ impl Kit {
                 if let Some(press) = self.pressed.filter(|press| !press.by_pointer) {
                     self.pressed = None;
                     if self.cursor == Some(press.spot) {
-                        self.activate(press.spot, events);
+                        self.activate(press.spot, events, now);
                     }
                 }
             }
-            Nav::Back => events.push(Event::Back),
+            Nav::Back => match self.open_index() {
+                Some(index) => self.close(index, events, now),
+                None => events.push(Event::Back),
+            },
         }
     }
 
-    fn step(&mut self, direction: Direction) {
+    /// Offers `nudge` to the control under the cursor; whether it took it.
+    fn nudge(&mut self, nudge: Nudge, events: &mut Vec<Event>, now: Instant) -> bool {
+        let Some(spot) = self.cursor.filter(|spot| self.takes_input(*spot)) else {
+            return false;
+        };
+        let device = self.device;
+        let outcome = self.entries[spot.index]
+            .control
+            .nudge(spot.part, nudge, device, now);
+        match outcome {
+            Some(outcome) => {
+                self.report(spot.index, outcome, events, now);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn step(&mut self, direction: Direction, events: &mut Vec<Event>, now: Instant) {
         let Some(spot) = self.cursor else {
             self.move_to_control(1);
             return;
         };
+        if self.nudge(Nudge::Step(direction), events, now) {
+            return;
+        }
         let parts = self.entries[spot.index].scales.len();
         let within = match direction {
             Direction::Left => spot.part.checked_sub(1),
@@ -420,30 +535,78 @@ impl Kit {
     }
 
     /// Moves the cursor `by` controls along focus order, wrapping; from nowhere, forward lands
-    /// on the first and back on the last.
+    /// on the first and back on the last. A controller passes over read-only parts (D097).
     fn move_to_control(&mut self, by: isize) {
         let count = self.entries.len();
         if count == 0 {
             return;
         }
-        let index = match self.cursor {
-            Some(spot) => (spot.index as isize + by).rem_euclid(count as isize) as usize,
-            None if by >= 0 => 0,
-            None => count - 1,
+        let aim_only = self.device == Device::Controller;
+        let mut index = match self.cursor {
+            Some(spot) => spot.index as isize,
+            None if by >= 0 => -1,
+            None => count as isize,
         };
-        self.cursor = Some(Spot {
-            index,
-            part: self.entries[index].control.entry_part(),
-        });
-        self.pressed = None;
+        for _ in 0..count {
+            index = (index + by).rem_euclid(count as isize);
+            let control = &self.entries[index as usize].control;
+            if !aim_only || control.takes_aim() {
+                self.cursor = Some(Spot {
+                    index: index as usize,
+                    part: control.entry_part(),
+                });
+                self.pressed = None;
+                return;
+            }
+        }
     }
 
-    fn activate(&mut self, spot: Spot, events: &mut Vec<Event>) {
-        let id = Id(spot.index);
-        match self.entries[spot.index].control.activate(spot.part) {
+    fn activate(&mut self, spot: Spot, events: &mut Vec<Event>, now: Instant) {
+        let outcome = self.entries[spot.index].control.activate(spot.part);
+        self.report(spot.index, outcome, events, now);
+    }
+
+    /// Turns what control `index` did into its owner's event, and keeps the cursor on one of
+    /// its parts as they come and go.
+    fn report(&mut self, index: usize, outcome: Outcome, events: &mut Vec<Event>, now: Instant) {
+        let id = Id(index);
+        match outcome {
             Outcome::Acted => events.push(Event::Activated(id)),
             Outcome::Changed => events.push(Event::Changed(id)),
-            Outcome::Unchanged => {}
+            Outcome::Opened => events.push(Event::Opened(id)),
+            Outcome::Closed => events.push(Event::Closed(id)),
+            Outcome::Unchanged | Outcome::Moved(_) => {}
+        }
+        let parts = self.entries[index].control.parts().len().max(1);
+        self.entries[index]
+            .scales
+            .resize(parts, Transition::at_rest(1.0, now));
+        if let Some(spot) = self.cursor.filter(|spot| spot.index == index) {
+            let entry_part = self.entries[index].control.entry_part();
+            let part = match outcome {
+                Outcome::Opened => entry_part,
+                Outcome::Moved(part) => part,
+                _ => spot.part,
+            };
+            let part = if part < parts {
+                part
+            } else {
+                entry_part.min(parts - 1)
+            };
+            self.cursor = Some(Spot { index, part });
+        }
+    }
+
+    /// The control that is open, if any.
+    fn open_index(&self) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|entry| entry.control.is_open())
+    }
+
+    fn close(&mut self, index: usize, events: &mut Vec<Event>, now: Instant) {
+        if self.entries[index].control.close(now) {
+            self.report(index, Outcome::Closed, events, now);
         }
     }
 
@@ -453,36 +616,42 @@ impl Kit {
             .is_some_and(|entry| entry.control.status().takes_input())
     }
 
-    /// The topmost part under `point`: later controls draw over earlier ones.
+    /// The topmost part under `point`: an open control first, then later controls over
+    /// earlier ones.
     fn hit(&self, point: Point) -> Option<Spot> {
-        self.entries
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, entry)| {
-                entry
-                    .control
-                    .parts()
-                    .iter()
-                    .position(|rect| contains(*rect, point))
-                    .map(|part| Spot { index, part })
-            })
+        let part_at = |index: usize| {
+            self.entries[index]
+                .control
+                .parts()
+                .iter()
+                .position(|rect| contains(*rect, point))
+                .map(|part| Spot { index, part })
+        };
+        if let Some(spot) = self.open_index().and_then(part_at) {
+            return Some(spot);
+        }
+        (0..self.entries.len()).rev().find_map(part_at)
     }
 
+    /// Springs each part's scale toward its state's, and tells each control its parts'
+    /// states.
     fn update_scales(&mut self, now: Instant) {
         let curve = if self.device == Device::Controller {
             self.look.spatial
         } else {
             Curve::Instant
         };
+        let look = self.look;
         for index in 0..self.entries.len() {
             let scales_press = self.entries[index].control.scales_when_pressed();
-            for part in 0..self.entries[index].scales.len() {
-                let visual = self.visual(Id(index), part);
+            let visuals: Vec<Visual> = (0..self.entries[index].scales.len())
+                .map(|part| self.visual(Id(index), part))
+                .collect();
+            for (part, visual) in visuals.iter().enumerate() {
                 let target = if visual.pressed && scales_press {
-                    self.look.press_scale
+                    look.press_scale
                 } else if visual.aimed {
-                    self.look.aim_scale
+                    look.aim_scale
                 } else {
                     1.0
                 };
@@ -491,6 +660,7 @@ impl Kit {
                     *scale = scale.retarget(target, curve, now);
                 }
             }
+            self.entries[index].control.sync(&look, &visuals, now);
         }
     }
 
@@ -513,6 +683,15 @@ impl Kit {
     }
 }
 
+/// The kind of device `event` came from.
+fn device_of(event: &InputEvent) -> Option<Device> {
+    match event {
+        InputEvent::Key(_) => Some(Device::Keyboard),
+        InputEvent::PadButton { .. } | InputEvent::RightStick { .. } => Some(Device::Controller),
+        _ => None,
+    }
+}
+
 fn control_node(index: usize) -> NodeId {
     NodeId((index as u64 + 1) << 8)
 }
@@ -525,15 +704,18 @@ fn part_node(index: usize, part: usize) -> NodeId {
 mod tests {
     use std::time::Duration;
 
-    use accesskit::Toggled;
+    use accesskit::{AriaCurrent, Toggled};
     use codehud_core::{
-        DeviceId, Key, KeyInput, Modifiers, PadButton,
+        ControllerFamily, DeviceId, Key, KeyChord, KeyInput, Modifiers, PadButton,
         theme::{DesignId, Theme, text, tokens},
     };
     use codehud_render::{Icon, Motion, TextMeasure, TextOptions};
 
     use super::*;
-    use crate::{Button, ButtonKind, Segmented, SidebarItem, Switch};
+    use crate::{
+        BindingPart, Button, ButtonKind, Captured, ChangePreview, DiffLine, RemapField, Segmented,
+        Select, SetupSteps, SidebarItem, Slider, StatusBanner, Switch,
+    };
 
     struct Window {
         kit: Kit,
@@ -856,5 +1038,337 @@ mod tests {
 
         assert_eq!(clicked, vec![Event::Changed(w.switch)]);
         assert_eq!(w.kit.cursor(), Some((w.segmented, 1)));
+    }
+
+    struct Settings {
+        kit: Kit,
+        button: Id,
+        banner: Id,
+        preview: Id,
+        slider: Id,
+        select: Id,
+        remap: Id,
+        steps: Id,
+    }
+
+    fn percent(value: i32) -> String {
+        text::settings_size_value(&value.to_string())
+    }
+
+    /// The summon's glyph, Control and Shift then Space (D069).
+    fn summon_glyph() -> String {
+        let control = char::from_u32(0x2303).expect("a character");
+        let shift = char::from_u32(0x21E7).expect("a character");
+        format!("{control}{shift} Space")
+    }
+
+    fn summon_binding() -> Vec<BindingPart> {
+        vec![
+            BindingPart::Glyph("R3".to_owned()),
+            BindingPart::Word(text::settings_controls_hold().to_owned()),
+            BindingPart::Glyph(summon_glyph()),
+        ]
+    }
+
+    fn corners() -> Vec<String> {
+        [
+            text::settings_corner_top_left(),
+            text::settings_corner_top_right(),
+            text::settings_corner_bottom_left(),
+            text::settings_corner_bottom_right(),
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
+
+    /// A button, a status banner, a change preview box of 30 lines, a size slider, a corner
+    /// select, a remap field and Setup's steps in a column, in that focus order.
+    fn settings() -> Settings {
+        let tokens = tokens(Theme::Light, DesignId::DEFAULT);
+        let mut measure =
+            TextMeasure::new(tokens, &TextOptions::for_tokens(tokens, "en-US", false));
+        let mut kit = Kit::new(Look::new(tokens, Motion::Full));
+        let button = kit.add(Button::new(text::setup_apply(), ButtonKind::Primary));
+        let banner = kit.add(StatusBanner::new(
+            text::settings_voice_no_mic(),
+            Icon::Microphone,
+        ));
+        let lines = (0..30)
+            .map(|line| DiffLine::added(format!("    \"line\": {line},")))
+            .collect();
+        let preview = kit.add(ChangePreview::new("~/.claude/settings.json", lines));
+        let slider = kit.add(Slider::new(
+            text::settings_size_label(),
+            50,
+            150,
+            10,
+            100,
+            percent,
+        ));
+        let select = kit.add(Select::new(text::settings_corner_label(), corners(), 3));
+        let remap = kit.add(RemapField::new(
+            text::settings_controls_summon(),
+            summon_binding(),
+        ));
+        let steps = kit.add(SetupSteps::new(
+            [
+                text::setup_step_find(),
+                text::setup_step_connect(),
+                text::setup_step_try(),
+                text::setup_step_games(),
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ));
+        let mut top = 0.0;
+        for id in [button, banner, preview, slider, select, remap, steps] {
+            let size = kit.measure(id, &mut measure);
+            kit.place(
+                id,
+                Rect::new(0.0, top, size.width, size.height),
+                &mut measure,
+            );
+            top += size.height + 16.0;
+        }
+        Settings {
+            kit,
+            button,
+            banner,
+            preview,
+            slider,
+            select,
+            remap,
+            steps,
+        }
+    }
+
+    fn press(kit: &mut Kit, key_name: Key, now: Instant) -> Vec<Event> {
+        kit.input(&key(key_name, true), now);
+        kit.input(&key(key_name, false), now)
+    }
+
+    #[test]
+    fn test_a_controller_passes_over_read_only_parts_that_tab_reaches() {
+        let mut w = settings();
+        let now = Instant::now();
+        let mut tabbed = Vec::new();
+
+        for _ in 0..4 {
+            w.kit.input(&key(Key::Tab, true), now);
+            tabbed.push(w.kit.cursor().map(|(id, _)| id));
+        }
+        w.kit.focus(w.button, Device::Controller, now);
+        w.kit.input(&pad(PadButton::DpadDown, true), now);
+
+        assert_eq!(tabbed, [w.button, w.banner, w.preview, w.slider].map(Some));
+        assert_eq!(w.kit.cursor().map(|(id, _)| id), Some(w.slider));
+        assert_eq!(w.kit.state(w.banner), State::Default);
+    }
+
+    #[test]
+    fn test_a_select_opens_on_its_value_moves_and_picks() {
+        let mut w = settings();
+        let now = Instant::now();
+        w.kit.focus(w.select, Device::Keyboard, now);
+
+        let opened = press(&mut w.kit, Key::Enter, now);
+        let on_current = w.kit.cursor();
+        w.kit.input(&key(Key::Up, true), now);
+        w.kit.input(&key(Key::Up, true), now);
+        let picked = press(&mut w.kit, Key::Enter, now);
+
+        assert_eq!(opened, vec![Event::Opened(w.select)]);
+        assert_eq!(on_current, Some((w.select, 4)));
+        assert_eq!(picked, vec![Event::Changed(w.select)]);
+        let select: &Select = w.kit.control(w.select).expect("a select");
+        assert_eq!(select.selected(), 1);
+        assert!(!select.is_list_open());
+        assert_eq!(w.kit.cursor(), Some((w.select, 0)));
+    }
+
+    #[test]
+    fn test_escape_closes_an_open_list_before_it_means_back() {
+        let mut w = settings();
+        let now = Instant::now();
+        w.kit.focus(w.select, Device::Keyboard, now);
+        press(&mut w.kit, Key::Space, now);
+
+        let closed = w.kit.input(&key(Key::Escape, true), now);
+        let back = w.kit.input(&key(Key::Escape, true), now);
+
+        assert_eq!(closed, vec![Event::Closed(w.select)]);
+        assert_eq!(back, vec![Event::Back]);
+    }
+
+    #[test]
+    fn test_a_click_outside_an_open_list_only_closes_it() {
+        let mut w = settings();
+        let now = Instant::now();
+        let field = center(&w.kit, w.select);
+        let button = center(&w.kit, w.button);
+
+        w.kit.pointer(PointerEvent::Down(field), now);
+        let opened = w.kit.pointer(PointerEvent::Up(field), now);
+        let outside = w.kit.pointer(PointerEvent::Down(button), now);
+        let released = w.kit.pointer(PointerEvent::Up(button), now);
+
+        assert_eq!(opened, vec![Event::Opened(w.select)]);
+        assert_eq!(outside, vec![Event::Closed(w.select)]);
+        assert!(released.is_empty());
+    }
+
+    #[test]
+    fn test_the_slider_takes_left_right_home_end_and_the_pointer() {
+        let mut w = settings();
+        let now = Instant::now();
+        w.kit.focus(w.slider, Device::Keyboard, now);
+
+        let right = w.kit.input(&key(Key::Right, true), now);
+        let stepped = w.kit.control::<Slider>(w.slider).expect("a slider").value();
+        w.kit.input(&key(Key::End, true), now);
+        let ended = w.kit.control::<Slider>(w.slider).expect("a slider").value();
+        w.kit.input(&key(Key::Down, true), now);
+        let left_it = w.kit.cursor().map(|(id, _)| id);
+        let rect = w.kit.entries[w.slider.0].control.rect();
+        let start = Point::new(rect.x, rect.center().y);
+        let grabbed = w.kit.pointer(PointerEvent::Down(start), now);
+        let released = w.kit.pointer(PointerEvent::Up(start), now);
+
+        assert_eq!(right, vec![Event::Changed(w.slider)]);
+        assert_eq!(stepped, 110);
+        assert_eq!(ended, 150);
+        assert_eq!(left_it, Some(w.select));
+        assert_eq!(grabbed, vec![Event::Changed(w.slider)]);
+        assert!(released.is_empty());
+        assert_eq!(
+            w.kit.control::<Slider>(w.slider).expect("a slider").value(),
+            50
+        );
+    }
+
+    #[test]
+    fn test_the_remap_field_catches_the_next_key_and_the_back_button_cancels() {
+        let mut w = settings();
+        let now = Instant::now();
+        w.kit.focus(w.remap, Device::Keyboard, now);
+        let chord = InputEvent::Key(KeyInput {
+            key: Some(Key::Space),
+            down: true,
+            repeat: false,
+            modifiers: Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Modifiers::default()
+            },
+            text: None,
+        });
+
+        let opened = press(&mut w.kit, Key::Enter, now);
+        let caught = w.kit.input(&chord, now);
+        press(&mut w.kit, Key::Enter, now);
+        let cancelled = w.kit.input(&pad(ControllerFamily::Other.back(), true), now);
+
+        assert_eq!(opened, vec![Event::Opened(w.remap)]);
+        assert_eq!(caught, vec![Event::Changed(w.remap)]);
+        assert_eq!(cancelled, vec![Event::Closed(w.remap)]);
+        let field: &RemapField = w.kit.control(w.remap).expect("a remap field");
+        assert!(!field.is_waiting());
+        assert_eq!(
+            field.captured(),
+            Some(Captured::Key(KeyChord::new(
+                Key::Space,
+                Modifiers {
+                    ctrl: true,
+                    shift: true,
+                    ..Modifiers::default()
+                }
+            )))
+        );
+    }
+
+    #[test]
+    fn test_the_preview_scrolls_with_keys_and_the_wheel_and_keeps_its_bar_a_while() {
+        let mut w = settings();
+        let now = Instant::now();
+        let scroll = |kit: &Kit| {
+            kit.control::<ChangePreview>(w.preview)
+                .expect("a preview")
+                .scroll()
+        };
+        for _ in 0..3 {
+            w.kit.input(&key(Key::Tab, true), now);
+        }
+
+        w.kit.input(&key(Key::Down, true), now);
+        let line = scroll(&w.kit).y;
+        w.kit.input(&key(Key::End, true), now);
+        let end = scroll(&w.kit).y;
+        w.kit.input(&key(Key::Home, true), now);
+        w.kit.input(&key(Key::Up, true), now);
+        let stayed = w.kit.cursor().map(|(id, _)| id);
+        let later = now + Duration::from_secs(1);
+        let at = center(&w.kit, w.preview);
+        w.kit.pointer(
+            PointerEvent::Wheel {
+                at,
+                dx: 0.0,
+                dy: 40.0,
+            },
+            later,
+        );
+
+        assert!(line > 0.0);
+        assert!(end > line);
+        assert_eq!(stayed, Some(w.preview));
+        assert_eq!(scroll(&w.kit).y, 40.0);
+        assert_eq!(
+            w.kit.next_deadline(),
+            Some(later + w.kit.look().tokens.timing.scrollbar_linger)
+        );
+    }
+
+    #[test]
+    fn test_accessibility_names_the_new_controls() {
+        let mut w = settings();
+        let now = Instant::now();
+        w.kit
+            .control_mut::<SetupSteps>(w.steps)
+            .expect("steps")
+            .set_current(1);
+        w.kit.set_status(w.steps, Status::Working, now);
+
+        let tree = w.kit.accessibility(1.0);
+        let node = |id: NodeId| {
+            tree.nodes
+                .iter()
+                .find(|(node_id, _)| *node_id == id)
+                .map(|(_, node)| node.clone())
+                .expect("the node")
+        };
+        let slider = node(control_node(w.slider.0));
+        let select = node(control_node(w.select.0));
+        let banner = node(control_node(w.banner.0));
+        let preview = node(control_node(w.preview.0));
+        let remap = node(control_node(w.remap.0));
+        let steps = node(control_node(w.steps.0));
+        let connect = node(steps.children()[1]);
+
+        assert_eq!(slider.role(), Role::Slider);
+        assert_eq!(slider.numeric_value(), Some(100.0));
+        assert_eq!(slider.value(), Some(percent(100).as_str()));
+        assert_eq!(select.role(), Role::ComboBox);
+        assert_eq!(select.value(), Some(text::settings_corner_bottom_right()));
+        assert_eq!(banner.role(), Role::Status);
+        assert_eq!(banner.label(), Some(text::settings_voice_no_mic()));
+        assert_eq!(preview.role(), Role::MultilineTextInput);
+        assert!(preview.is_read_only());
+        assert_eq!(remap.label(), Some(text::settings_controls_summon()));
+        let expected = format!("R3 {} {}", text::settings_controls_hold(), summon_glyph());
+        assert_eq!(remap.value(), Some(expected.as_str()));
+        assert_eq!(steps.role(), Role::List);
+        assert_eq!(steps.children().len(), 4);
+        assert_eq!(connect.label(), Some(text::setup_step_connect()));
+        assert_eq!(connect.aria_current(), Some(AriaCurrent::Step));
+        assert!(connect.is_busy());
     }
 }

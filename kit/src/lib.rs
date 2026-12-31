@@ -12,9 +12,12 @@ mod kit;
 mod look;
 mod state;
 
-pub use control::{Control, Outcome, Paint};
-pub use controls::{Button, ButtonKind, Segmented, SidebarItem, Switch};
-pub use input::{Device, PointerEvent};
+pub use control::{Control, Nudge, Outcome, Paint};
+pub use controls::{
+    BindingPart, Button, ButtonKind, Captured, ChangePreview, DiffKind, DiffLine, Format,
+    RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, StatusBanner, Switch,
+};
+pub use input::{Device, Direction, PointerEvent};
 pub use kit::{Event, Id, Kit};
 pub use look::Look;
 pub use state::{State, Status, Visual};

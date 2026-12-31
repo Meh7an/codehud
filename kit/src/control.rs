@@ -1,11 +1,13 @@
 use std::{any::Any, time::Instant};
 
 use accesskit::{Node, NodeId};
+use codehud_core::InputEvent;
 use codehud_render::{
     BoxShadow, Color, Fill, Layer, MeasureText, Outline, Point, Rect, Scene, Shape, Size, Transform,
 };
 
 use crate::{
+    input::{Device, Direction},
     look::Look,
     state::{Status, Visual},
 };
@@ -54,6 +56,75 @@ pub trait Control: Any {
         false
     }
 
+    /// Whether the controller's cursor stops on it. Read-only parts (setup steps, status
+    /// banners, the change preview box) take the keyboard's focus only and show no pointer
+    /// over (D097).
+    fn takes_aim(&self) -> bool {
+        true
+    }
+
+    /// Takes a key or controller move for itself while the cursor is on `part`: a slider's
+    /// value, a scrolling box, an open list. `None` leaves it to the cursor.
+    fn nudge(
+        &mut self,
+        _part: usize,
+        _nudge: Nudge,
+        _device: Device,
+        _now: Instant,
+    ) -> Option<Outcome> {
+        None
+    }
+
+    /// Whether it is open: a select's list, or a remap field waiting for a key or button.
+    /// Escape, the back button or a click outside closes it, and it draws over the others.
+    fn is_open(&self) -> bool {
+        false
+    }
+
+    /// Closes it, keeping its value; whether it was open.
+    fn close(&mut self, _now: Instant) -> bool {
+        false
+    }
+
+    /// While open, takes keys and controller buttons before the cursor does (the remap
+    /// field). `None` passes `event` on.
+    fn capture(&mut self, _event: &InputEvent, _now: Instant) -> Option<Outcome> {
+        None
+    }
+
+    /// The pointer went down at `point` on `part`; `Some` takes the drag that follows, with
+    /// what the press itself did (a slider jumps there).
+    fn grab(&mut self, _part: usize, _point: Point, _now: Instant) -> Option<Outcome> {
+        None
+    }
+
+    /// The pointer moved to `point` while this holds the drag.
+    fn drag(&mut self, _point: Point, _now: Instant) -> Outcome {
+        Outcome::Unchanged
+    }
+
+    /// The drag ended.
+    fn release(&mut self, _now: Instant) {}
+
+    /// The wheel or a trackpad scrolled over it by `dx`, `dy` logical px; whether it moved.
+    fn wheel(&mut self, _dx: f32, _dy: f32, _now: Instant) -> bool {
+        false
+    }
+
+    /// Hears the state of each part after any input, and at [`Self::deadline`], to start or
+    /// stop what it animates for itself.
+    fn sync(&mut self, _look: &Look, _visuals: &[Visual], _now: Instant) {}
+
+    /// When it next needs [`Self::sync`] with no input.
+    fn deadline(&self) -> Option<Instant> {
+        None
+    }
+
+    /// Whether something of its own is moving at `now`.
+    fn animating(&self, _now: Instant) -> bool {
+        false
+    }
+
     /// Draws it, in the state `paint` gives each part.
     fn paint(&self, scene: &mut Scene, paint: &Paint<'_>);
 
@@ -78,6 +149,25 @@ pub enum Outcome {
     Changed,
     /// Nothing: the segment picked was already selected.
     Unchanged,
+    /// It opened: a select's list, or a remap field now waiting. The cursor goes to its
+    /// [`Control::entry_part`].
+    Opened,
+    /// It closed without a change.
+    Closed,
+    /// The cursor goes to this part of it (a step through an open list).
+    Moved(usize),
+}
+
+/// A key or controller move a control may take before the cursor moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Nudge {
+    /// An arrow, the D-pad or the stick.
+    Step(Direction),
+    /// Page Up (`Up`) or Page Down (`Down`).
+    Page(Direction),
+    /// Home (`Up`) or End (`Down`).
+    Edge(Direction),
 }
 
 /// What a control draws with in one frame: the look, the time, and each part's state and
@@ -123,16 +213,16 @@ impl Paint<'_> {
 }
 
 /// The outline an aimed or focused part draws: `width` wide, `offset` outside `rect`, following
-/// its corner radius as CSS `outline` does.
+/// its corner radius as CSS `outline` does (square around a square part).
 pub(crate) fn outline(rect: Rect, radius: f32, width: f32, offset: f32, color: Color) -> Shape {
-    Shape::new(
-        rect.grow(offset + width),
-        Outline::Rounded {
-            radius: radius + offset + width,
-        },
-    )
-    .fill(Fill::None)
-    .shadow(BoxShadow::ring(color, width))
+    let radius = if radius > 0.0 {
+        radius + offset + width
+    } else {
+        0.0
+    };
+    Shape::new(rect.grow(offset + width), Outline::Rounded { radius })
+        .fill(Fill::None)
+        .shadow(BoxShadow::ring(color, width))
 }
 
 /// How far an aimed or focused part draws past its rectangle.

@@ -69,6 +69,7 @@ icons! {
     ArrowCounterClockwise => "arrow-counter-clockwise",
     Article => "article",
     BellRinging => "bell-ringing",
+    CaretDown => "caret-down",
     CheckCircle => "check-circle",
     CircleNotch => "circle-notch",
     Clock => "clock",

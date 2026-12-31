@@ -256,6 +256,7 @@
   --timing-release-grace: 60ms;
   --timing-repeat-delay: 400ms;
   --timing-repeat-interval: 120ms;
+  --timing-scrollbar-linger: 800ms;
 
   /* stick */
   --stick-dead-zone: 0.3;
@@ -309,6 +310,9 @@
   --size-preview-box-max-width: 480px;
   --size-preview-box-lines: 14;
   --size-preview-box-line-height: 1.5;
+  --size-scrollbar-width: 4px;
+  --size-scrollbar-inset: 2px;
+  --size-scrollbar-min-length: 24px;
   --size-game-row-width: 400px;
   --size-game-row-min-height: 48px;
   --size-choice-card-width: 180px;
