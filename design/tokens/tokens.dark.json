@@ -59,6 +59,19 @@
       "control-hover": {
         "$type": "color",
         "$value": "{color.neutral.800}"
+      },
+      "primary-hover": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.7882,
+            0.7961,
+            0.8157
+          ],
+          "alpha": 1,
+          "hex": "#c9cbd0"
+        }
       }
     },
     "fg": {

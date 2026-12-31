@@ -12,11 +12,11 @@ use crate::{
     gpu::Gpu,
     icons::Icons,
     jelly::{BLUR_FORMAT, Jelly, JellyPipelines},
-    layer::Compositor,
-    scene::{Item, Layer, Point, Rect, Scene, Space},
+    layer::{Compositor, Turn},
+    scene::{Item, Layer, Point, Rect, Scene, Size, Space},
     shape::{self, Instance, ShapePipeline},
     target::{FRAME_FORMAT, FrameStatus, OffscreenTarget, WindowTarget},
-    text::{IconRun, Key, Sizing, TextEngine, TextOptions},
+    text::{IconRun, Key, MeasureText, Sizing, TextBlock, TextEngine, TextOptions},
 };
 
 /// How one frame maps the scene onto its target.
@@ -305,7 +305,7 @@ impl Renderer {
                 let quad = Rect::new(0.0, top, size.0 as f32, size.1 as f32);
                 self.blits[blit]
                     .1
-                    .bind(&gpu.device, pass_view, quad, canvas, 1.0)
+                    .bind(&gpu.device, pass_view, quad, canvas, 1.0, Turn::NONE)
             })
             .collect();
         let mut pass = begin_pass(encoder, view, Color::TRANSPARENT, "present");
@@ -527,9 +527,13 @@ impl Renderer {
             layer.bounds.width * grown,
             layer.bounds.height * grown,
         );
+        let turn = Turn {
+            pivot: space.point(layer.transform.pivot()),
+            radians: layer.transform.rotation,
+        };
         Ok(self
             .layers
-            .bind(&gpu.device, &view, quad, size, layer.opacity))
+            .bind(&gpu.device, &view, quad, size, layer.opacity, turn))
     }
 
     /// Runs the jelly's blob, blur, goo and shadow passes and gives the bind group that places
@@ -631,6 +635,13 @@ impl Renderer {
         self.pool
             .take(device, format, size)
             .create_view(&wgpu::TextureViewDescriptor::default())
+    }
+}
+
+impl MeasureText for Renderer {
+    /// The size the renderer lays `block` out at; the next frame draws that layout.
+    fn measure_text(&mut self, block: &TextBlock, content_scale: f32) -> Size {
+        self.text.measure(block, &self.sizing, content_scale)
     }
 }
 

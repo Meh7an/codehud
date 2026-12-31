@@ -7,6 +7,22 @@ use crate::{gpu::uniform_buffer, scene::Rect};
 struct CompositeUniform {
     quad: [f32; 4],
     target: [f32; 4],
+    turn: [f32; 4],
+}
+
+/// A turn of a placed image about a pivot, physical px and radians clockwise on screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Turn {
+    pub(crate) pivot: (f32, f32),
+    pub(crate) radians: f32,
+}
+
+impl Turn {
+    /// No turn.
+    pub(crate) const NONE: Self = Self {
+        pivot: (0.0, 0.0),
+        radians: 0.0,
+    };
 }
 
 /// Places a texture in the target, scaled, moved and faded, with premultiplied blending; one
@@ -56,7 +72,8 @@ impl Compositor {
         Self { pipeline, sampler }
     }
 
-    /// The bind group that places `image` over `quad` (physical px) in a target of `size`.
+    /// The bind group that places `image` over `quad` (physical px) in a target of `size`, then
+    /// turns it by `turn`.
     pub(crate) fn bind(
         &self,
         device: &wgpu::Device,
@@ -64,10 +81,12 @@ impl Compositor {
         quad: Rect,
         size: (u32, u32),
         opacity: f32,
+        turn: Turn,
     ) -> wgpu::BindGroup {
         let uniform = CompositeUniform {
             quad: quad.array(),
             target: [size.0 as f32, size.1 as f32, opacity, 0.0],
+            turn: [turn.pivot.0, turn.pivot.1, turn.radians, 0.0],
         };
         let buffer = uniform_buffer(device, bytemuck::bytes_of(&uniform));
         device.create_bind_group(&wgpu::BindGroupDescriptor {

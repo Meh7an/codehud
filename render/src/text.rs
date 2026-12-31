@@ -15,8 +15,52 @@ use crate::{
     fonts,
     gpu::Gpu,
     icons::{self, Icon, Icons},
-    scene::{Point, Rect, Space},
+    scene::{Point, Rect, Size, Space},
 };
+
+/// Gives the size a text block takes once laid out, so a control can fit its label.
+pub trait MeasureText {
+    /// The size `block` takes, in logical px. `content_scale` is the HUD's size and couch scale,
+    /// against which the x-height floor holds; 1 in the windows.
+    fn measure_text(&mut self, block: &TextBlock, content_scale: f32) -> Size;
+}
+
+/// Lays text out with the design's faces and sizes, without a GPU: the layout a renderer made
+/// with the same tokens and options draws.
+pub struct TextMeasure {
+    engine: TextEngine,
+    sizing: Sizing,
+}
+
+impl TextMeasure {
+    /// A measure for `tokens` whose text uses `options`.
+    #[must_use]
+    pub fn new(tokens: &Tokens, options: &TextOptions) -> Self {
+        Self {
+            engine: TextEngine::new(options, tokens),
+            sizing: Sizing::new(tokens),
+        }
+    }
+
+    /// Drops the layouts no measure used since the last call; call it once per layout pass.
+    pub fn trim(&mut self) {
+        self.engine.trim();
+    }
+}
+
+impl std::fmt::Debug for TextMeasure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextMeasure")
+            .field("sizing", &self.sizing)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MeasureText for TextMeasure {
+    fn measure_text(&mut self, block: &TextBlock, content_scale: f32) -> Size {
+        self.engine.measure(block, &self.sizing, content_scale)
+    }
+}
 
 /// How a text block's lines line up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -218,6 +262,25 @@ impl TextEngine {
     #[cfg(test)]
     fn get(&self, key: &Key) -> &Buffer {
         &self.cache[key]
+    }
+
+    /// The size `block` takes once laid out: its widest line by the bottom of its last.
+    pub(crate) fn measure(
+        &mut self,
+        block: &TextBlock,
+        sizing: &Sizing,
+        content_scale: f32,
+    ) -> Size {
+        let key = self.key(block, sizing, content_scale);
+        let Some(buffer) = self.cache.get(&key) else {
+            return Size::default();
+        };
+        buffer.layout_runs().fold(Size::default(), |size, run| {
+            Size::new(
+                size.width.max(run.line_w),
+                size.height.max(run.line_top + run.line_height),
+            )
+        })
     }
 
     /// Prepares one batch of text blocks (each with the key [`Self::key`] gave) and icons for
@@ -467,6 +530,29 @@ mod tests {
         let expected = 15.0 * 0.5 / 0.475;
         assert_eq!(sizes(buffer).len(), 1);
         assert!((sizes(buffer)[0] - expected).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_measure_gives_the_widest_line_by_its_lines() {
+        let tokens = tokens(Theme::Dark, DesignId::DEFAULT);
+        let options = TextOptions::for_tokens(tokens, "en-US", false);
+        let mut measure = TextMeasure::new(tokens, &options);
+        let line = 15.0 * 0.5 / 0.475 * tokens.type_.body.md.line_height;
+
+        let short = measure.measure_text(&block(tokens, "Back"), 1.0);
+        let long = measure.measure_text(&block(tokens, "Make this change"), 1.0);
+        let wrapped = measure.measure_text(
+            &TextBlock {
+                width: Some(long.width * 0.75),
+                ..block(tokens, "Make this change")
+            },
+            1.0,
+        );
+
+        assert!(short.width > 0.0 && short.width < long.width);
+        assert!((long.height - line).abs() < 1e-3);
+        assert!((wrapped.height - 2.0 * line).abs() < 1e-3);
+        assert!(wrapped.width <= long.width * 0.75);
     }
 
     #[test]

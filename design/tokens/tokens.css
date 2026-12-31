@@ -56,6 +56,7 @@
   --color-surface-sunken: var(--color-neutral-150);
   --color-surface-control: var(--color-neutral-150);
   --color-surface-control-hover: var(--color-neutral-200);
+  --color-surface-primary-hover: #3d3f45;
   --color-fg-default: var(--color-neutral-900);
   --color-fg-muted: var(--color-neutral-700);
   --color-fg-subtle: var(--color-neutral-650);
@@ -227,13 +228,25 @@
   --motion-aim-scale: 1.3;
   --motion-jelly: 1;
   --motion-calm-after: 10000ms;
+  --motion-control-aim-scale: 1.04;
+  --motion-control-press-scale: 0.96;
+  --motion-control-thumb-press-scale: 1.15;
+  --motion-spin: 1000ms;
   --motion-reduced-stagger: 0ms;
   --motion-reduced-aim-scale: 1;
   --motion-reduced-jelly: 0;
+  --motion-reduced-control-aim-scale: 1;
+  --motion-reduced-control-press-scale: 1;
+  --motion-reduced-control-thumb-press-scale: 1;
+  --motion-reduced-spin: 0ms;
   --motion-off-duration: 0ms;
   --motion-off-stagger: 0ms;
   --motion-off-aim-scale: 1;
   --motion-off-jelly: 0;
+  --motion-off-control-aim-scale: 1;
+  --motion-off-control-press-scale: 1;
+  --motion-off-control-thumb-press-scale: 1;
+  --motion-off-spin: 0ms;
 
   /* timing */
   --timing-ring-draw-delay: 250ms;
@@ -241,6 +254,8 @@
   --timing-ticker-fold: 6000ms;
   --timing-hold-to-confirm: 600ms;
   --timing-release-grace: 60ms;
+  --timing-repeat-delay: 400ms;
+  --timing-repeat-interval: 120ms;
 
   /* stick */
   --stick-dead-zone: 0.3;
@@ -282,6 +297,23 @@
   --size-control-couch: 48px;
   --size-window-settings-min-width: 720px;
   --size-window-setup-width: 560px;
+  --size-switch-width: 40px;
+  --size-switch-knob-travel: 20px;
+  --size-switch-knob-pressed: 20px;
+  --size-segment-height: 28px;
+  --size-slider-width: 180px;
+  --size-tile-width: 150px;
+  --size-tile-preview-height: 72px;
+  --size-sidebar-item-width: 180px;
+  --size-banner-max-width: 420px;
+  --size-preview-box-max-width: 480px;
+  --size-preview-box-lines: 14;
+  --size-preview-box-line-height: 1.5;
+  --size-game-row-width: 400px;
+  --size-game-row-min-height: 48px;
+  --size-choice-card-width: 180px;
+  --size-choice-card-picture-height: 52px;
+  --size-dialog-width: 360px;
 
   /* border */
   --border-width-thin: 1px;
@@ -403,6 +435,7 @@
   --color-surface-sunken: var(--color-neutral-950);
   --color-surface-control: var(--color-neutral-850);
   --color-surface-control-hover: var(--color-neutral-800);
+  --color-surface-primary-hover: #c9cbd0;
   --color-fg-default: var(--color-neutral-100);
   --color-fg-muted: var(--color-neutral-300);
   --color-fg-subtle: var(--color-neutral-450);
@@ -439,6 +472,7 @@
     --color-surface-sunken: var(--color-neutral-950);
     --color-surface-control: var(--color-neutral-850);
     --color-surface-control-hover: var(--color-neutral-800);
+    --color-surface-primary-hover: #c9cbd0;
     --color-fg-default: var(--color-neutral-100);
     --color-fg-muted: var(--color-neutral-300);
     --color-fg-subtle: var(--color-neutral-450);

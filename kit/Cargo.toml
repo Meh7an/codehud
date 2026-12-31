@@ -1,0 +1,15 @@
+[package]
+name = "codehud-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+accesskit = "0.25.2"
+codehud-core = { version = "0.1.0", path = "../core" }
+codehud-render = { version = "0.1.0", path = "../render" }
+
+[dev-dependencies]
+png = "0.18.1"

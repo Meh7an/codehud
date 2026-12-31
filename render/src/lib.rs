@@ -28,13 +28,13 @@ pub use icons::Icon;
 pub use jelly::{Blob, Jelly, JellyStyle, JellyTone};
 pub use recipe::{Plate, PlateRecipe};
 pub use renderer::{Frame, Renderer};
-pub use scene::{Item, Layer, Point, Rect, Scene, Transform};
+pub use scene::{Item, Layer, Point, Rect, Scene, Size, Transform};
 pub use shape::{BoxShadow, Fill, Gloss, Outline, Shape, Stops};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use shared_target::SharedTarget;
 pub use spring::{Curve, Motion, Transition};
 pub use target::{FrameStatus, OffscreenTarget, WindowTarget};
-pub use text::{Align, IconRun, TextBlock, TextOptions};
+pub use text::{Align, IconRun, MeasureText, TextBlock, TextMeasure, TextOptions};
 
 /// What can go wrong while setting up or drawing.
 #[derive(Debug, thiserror::Error)]

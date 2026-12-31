@@ -33,6 +33,21 @@
     }
   },
   "color": {
+    "surface": {
+      "primary-hover": {
+        "$type": "color",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1725,
+            0.1725,
+            0.1765
+          ],
+          "alpha": 1,
+          "hex": "#2c2c2d"
+        }
+      }
+    },
     "fg": {
       "default": {
         "$type": "color",

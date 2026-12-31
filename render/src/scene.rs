@@ -21,6 +21,23 @@ impl Point {
     }
 }
 
+/// A size in logical px.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Size {
+    /// The width.
+    pub width: f32,
+    /// The height.
+    pub height: f32,
+}
+
+impl Size {
+    /// The size `width` by `height`.
+    #[must_use]
+    pub const fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
+    }
+}
+
 /// A rectangle in logical px, y down.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
@@ -90,15 +107,18 @@ impl Rect {
     }
 }
 
-/// How a layer is placed when it is composited: scaled by `scale` about `origin`, then moved by
-/// `translate`, all in logical px. Only transform and opacity animate (D035).
+/// How a layer is placed when it is composited: scaled by `scale` and turned by `rotation`
+/// about `origin`, then moved by `translate`, all in logical px. Only transform and opacity
+/// animate (D035).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {
     /// The scale.
     pub scale: f32,
-    /// The point the scale keeps in place.
+    /// The turn in radians, clockwise on screen: the working spinner's.
+    pub rotation: f32,
+    /// The point the scale and the turn keep in place.
     pub origin: Point,
-    /// The move after scaling.
+    /// The move after scaling and turning.
     pub translate: Point,
 }
 
@@ -106,10 +126,20 @@ impl Transform {
     /// No change.
     pub const IDENTITY: Self = Self {
         scale: 1.0,
+        rotation: 0.0,
         origin: Point::new(0.0, 0.0),
         translate: Point::new(0.0, 0.0),
     };
 
+    /// Where the turn's pivot lands: `origin` after the move.
+    pub(crate) fn pivot(&self) -> Point {
+        Point::new(
+            self.origin.x + self.translate.x,
+            self.origin.y + self.translate.y,
+        )
+    }
+
+    /// `point` scaled and moved, before the turn about [`Self::pivot`].
     pub(crate) fn apply(&self, point: Point) -> Point {
         Point::new(
             self.origin.x + (point.x - self.origin.x) * self.scale + self.translate.x,
@@ -254,12 +284,14 @@ mod tests {
             scale: 2.0,
             origin: Point::new(10.0, 10.0),
             translate: Point::new(1.0, 0.0),
+            ..Transform::IDENTITY
         };
 
         assert_eq!(
             transform.apply(Point::new(20.0, 10.0)),
             Point::new(31.0, 10.0)
         );
+        assert_eq!(transform.pivot(), Point::new(11.0, 10.0));
     }
 
     #[test]

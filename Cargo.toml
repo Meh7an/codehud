@@ -1,5 +1,5 @@
 [workspace]
-members = ["app", "core", "hook", "render", "shared", "theme"]
+members = ["app", "core", "hook", "kit", "render", "shared", "theme"]
 resolver = "3"
 
 [workspace.package]
