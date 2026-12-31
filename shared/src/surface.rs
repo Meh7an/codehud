@@ -27,6 +27,16 @@ pub const FRAME_LEN: usize = 64;
 pub const SLOT_COUNT: usize = 3;
 /// The most UTF-8 bytes one [`TextChunk`] holds.
 pub const TEXT_CAPACITY: usize = 56;
+/// The `VkFormat` of the Linux slots: `VK_FORMAT_R8G8B8A8_UNORM`.
+pub const VULKAN_SLOT_FORMAT: i32 = 37;
+/// The `VkImageUsageFlags` of the Linux slots: color attachment, sampled and transfer source.
+pub const VULKAN_SLOT_USAGE: u32 = 0x10 | 0x04 | 0x01;
+
+/// The macOS bootstrap service name through which the plate `plate_pid` hands out its
+/// IOSurfaces.
+pub fn plate_service_name(plate_pid: u32) -> String {
+    format!("dev.codehud.plate.{plate_pid}")
+}
 
 const TAG_HELLO: u32 = 1;
 const TAG_RESIZED: u32 = 2;
@@ -397,7 +407,10 @@ pub enum SurfaceMemory {
         slot_bytes: u64,
     },
     /// Linux: three Vulkan opaque fds beside this frame, in slot order. The importer creates its
-    /// images exactly as the plate did.
+    /// images exactly as the plate did: 2D, [`VULKAN_SLOT_FORMAT`], the slot size, one mip level
+    /// and layer, optimal tiling, [`VULKAN_SLOT_USAGE`], exclusive sharing and a dedicated
+    /// allocation. The plate hands each slot over in `VK_IMAGE_LAYOUT_GENERAL`, released to
+    /// `VK_QUEUE_FAMILY_EXTERNAL`.
     OpaqueFd {
         /// Each slot's allocation size.
         slot_bytes: u64,

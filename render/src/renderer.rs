@@ -4,6 +4,8 @@ use codehud_theme::Tokens;
 use glyphon::{Buffer, Cache, ColorMode, Metrics, Resolution, TextAtlas, TextRenderer, Viewport};
 use wgpu::util::DeviceExt;
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use crate::shared_target::SharedTarget;
 use crate::{
     Error, Result,
     color::Color,
@@ -150,23 +152,96 @@ impl Renderer {
             Err(status) => return Ok(status),
         };
         self.begin_frame();
-        let size = target.size();
-        let frame_view = self
-            .pool
-            .take(&gpu.device, FRAME_FORMAT, size)
-            .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        let surface_view = drawable
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.draw_into(
+            gpu,
+            &mut encoder,
+            scene,
+            frame,
+            &surface_view,
+            target.format(),
+            target.size(),
+        )?;
+        gpu.queue.submit([encoder.finish()]);
+        gpu.queue.present(drawable);
+        self.end_frame();
+        Ok(FrameStatus::Drawn)
+    }
+
+    /// Draws `scene` into the next free slot of `target` and returns that frame's number, or
+    /// `None` while the game still holds every slot (draw again after
+    /// [`SharedTarget::release`]). Tell the game once [`SharedTarget::poll_ready`] gives the
+    /// frame.
+    ///
+    /// # Errors
+    /// Fails when glyphon cannot prepare or draw the text, or the system refuses to take the
+    /// slot back from the game or hand it over.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub fn draw_shared(
+        &mut self,
+        gpu: &Gpu,
+        target: &mut SharedTarget,
+        scene: &Scene,
+        frame: &Frame,
+    ) -> Result<Option<u64>> {
+        let Some(number) = target.next_frame() else {
+            return Ok(None);
+        };
+        self.begin_frame();
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        let slot_view = target.view(number);
+        self.draw_into(
+            gpu,
+            &mut encoder,
+            scene,
+            frame,
+            &slot_view,
+            target.format(),
+            target.size(),
+        )?;
+        target.record(&mut encoder, number);
+        target.begin(gpu, number)?;
+        gpu.queue.submit([encoder.finish()]);
+        target.finish(gpu, number)?;
+        self.end_frame();
+        Ok(Some(number))
+    }
+
+    /// Draws `scene` into a pooled frame and copies it into `view`, a target of `format` and
+    /// `size` in physical px.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_into(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &Scene,
+        frame: &Frame,
+        view: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+    ) -> Result<()> {
+        let frame_view = self
+            .pool
+            .take(&gpu.device, FRAME_FORMAT, size)
+            .create_view(&wgpu::TextureViewDescriptor::default());
         let space = Space {
             scale: frame.scale,
             offset: Point::default(),
         };
         self.render_scene(
             gpu,
-            &mut encoder,
+            encoder,
             &frame_view,
             size,
             scene,
@@ -174,23 +249,14 @@ impl Renderer {
             frame,
             frame.clear,
         )?;
-
-        let blit = self.blit(gpu, target.format());
+        let blit = self.blit(gpu, format);
         let whole = Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32);
         let group = self.blits[blit]
             .1
             .bind(&gpu.device, &frame_view, whole, size, 1.0);
-        let surface_view = drawable
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        {
-            let mut pass = begin_pass(&mut encoder, &surface_view, Color::TRANSPARENT, "present");
-            self.blits[blit].1.draw(&mut pass, &group);
-        }
-        gpu.queue.submit([encoder.finish()]);
-        gpu.queue.present(drawable);
-        self.end_frame();
-        Ok(FrameStatus::Drawn)
+        let mut pass = begin_pass(encoder, view, Color::TRANSPARENT, "present");
+        self.blits[blit].1.draw(&mut pass, &group);
+        Ok(())
     }
 
     fn begin_frame(&mut self) {

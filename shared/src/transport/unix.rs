@@ -8,18 +8,23 @@
 #[cfg(not(target_os = "macos"))]
 use std::env;
 use std::{
+    ffi::{c_int, c_uint, c_void},
     fs::{self, DirBuilder, Permissions},
-    io,
-    os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
+    io, mem,
+    os::{
+        fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+        unix::{
+            fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
+            net::{UnixListener, UnixStream},
+        },
     },
     path::{Path, PathBuf},
+    ptr,
     time::Duration,
 };
 
 use super::{Connection, Listener, Transport};
-use crate::{Error, Result};
+use crate::{Error, Result, surface::SLOT_COUNT};
 
 const DIR_NAME: &str = "codehud";
 const APP_SOCKET: &str = "app.sock";
@@ -27,6 +32,22 @@ const DIR_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
 #[cfg(target_os = "macos")]
 const PATH_BUF_LEN: usize = 1024;
+#[cfg(target_os = "linux")]
+const SEND_FLAGS: c_int = libc::MSG_NOSIGNAL;
+#[cfg(not(target_os = "linux"))]
+const SEND_FLAGS: c_int = 0;
+#[cfg(target_os = "linux")]
+const RECEIVE_FLAGS: c_int = libc::MSG_CMSG_CLOEXEC;
+#[cfg(not(target_os = "linux"))]
+const RECEIVE_FLAGS: c_int = 0;
+
+#[cfg(target_os = "linux")]
+type ControlLen = libc::size_t;
+#[cfg(not(target_os = "linux"))]
+type ControlLen = libc::socklen_t;
+
+/// The most file descriptors one frame carries: one per slot.
+pub const MAX_FDS: usize = SLOT_COUNT;
 
 /// This process's effective user id, which every socket peer must share.
 pub fn current_uid() -> u32 {
@@ -216,10 +237,172 @@ impl Connection for UnixStream {
     }
 }
 
+/// Room for one `SCM_RIGHTS` message, aligned as the kernel's control headers need.
+struct ControlBuffer(Vec<u64>);
+
+impl ControlBuffer {
+    fn new(fds: usize) -> Self {
+        let space = control_space(fds);
+        Self(vec![0; space.div_ceil(mem::size_of::<u64>())])
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut c_void {
+        self.0.as_mut_ptr().cast()
+    }
+}
+
+fn fd_bytes(fds: usize) -> c_uint {
+    c_uint::try_from(fds * mem::size_of::<c_int>()).unwrap_or(c_uint::MAX)
+}
+
+fn control_space(fds: usize) -> usize {
+    // SAFETY: CMSG_SPACE only computes a length.
+    unsafe { libc::CMSG_SPACE(fd_bytes(fds)) as usize }
+}
+
+fn empty_header() -> libc::msghdr {
+    // SAFETY: an all-zero msghdr is a valid header with no name, data or control.
+    unsafe { mem::zeroed() }
+}
+
+/// Sends `bytes` on `stream` with `fds` beside them as `SCM_RIGHTS`; the peer reads both with
+/// [`receive_with_fds`]. The descriptors stay open in this process.
+///
+/// # Errors
+/// Returns [`Error::Io`] when `bytes` is empty while `fds` is not (descriptors need at least one
+/// byte to travel with), when there are more than [`MAX_FDS`], or when the system refuses the
+/// message.
+pub fn send_with_fds(stream: &UnixStream, bytes: &[u8], fds: &[BorrowedFd<'_>]) -> Result<()> {
+    if fds.len() > MAX_FDS || (bytes.is_empty() && !fds.is_empty()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "file descriptors need one to three of them and at least one byte",
+        )
+        .into());
+    }
+    let mut control = ControlBuffer::new(fds.len());
+    let mut sent = 0;
+    while sent < bytes.len() {
+        let rest = &bytes[sent..];
+        let mut iov = libc::iovec {
+            iov_base: rest.as_ptr().cast_mut().cast(),
+            iov_len: rest.len(),
+        };
+        let mut header = empty_header();
+        header.msg_iov = &raw mut iov;
+        header.msg_iovlen = 1;
+        if sent == 0 && !fds.is_empty() {
+            header.msg_control = control.as_mut_ptr();
+            header.msg_controllen = control_space(fds.len()) as ControlLen;
+            // SAFETY: the header's control area is `control`, large enough for one header and
+            // `fds.len()` descriptors, so the first header and its data stay inside it.
+            unsafe {
+                let cmsg = libc::CMSG_FIRSTHDR(&raw const header);
+                (*cmsg).cmsg_level = libc::SOL_SOCKET;
+                (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+                (*cmsg).cmsg_len = libc::CMSG_LEN(fd_bytes(fds.len())) as ControlLen;
+                let data = libc::CMSG_DATA(cmsg).cast::<c_int>();
+                for (index, fd) in fds.iter().enumerate() {
+                    ptr::write_unaligned(data.add(index), fd.as_raw_fd());
+                }
+            }
+        }
+        // SAFETY: the header points at `iov` and `control`, both alive for the call.
+        let written = unsafe { libc::sendmsg(stream.as_raw_fd(), &raw const header, SEND_FLAGS) };
+        match usize::try_from(written) {
+            Ok(written) => sent += written,
+            Err(_) => {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error.into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Takes every descriptor of the `SCM_RIGHTS` messages in `header`'s control area.
+///
+/// # Safety
+/// `header` must be the header of a `recvmsg` call that just returned, with its control area
+/// still alive.
+unsafe fn take_fds(header: &libc::msghdr, fds: &mut Vec<OwnedFd>) {
+    // SAFETY: the caller passes a header the kernel just filled; each control header it reaches
+    // lies inside the control area, and SCM_RIGHTS data holds `c_int` descriptors this process
+    // now owns.
+    unsafe {
+        let mut cmsg = libc::CMSG_FIRSTHDR(header);
+        while !cmsg.is_null() {
+            if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
+                let data_len = (*cmsg).cmsg_len as libc::size_t - libc::CMSG_LEN(0) as libc::size_t;
+                let data = libc::CMSG_DATA(cmsg).cast::<c_int>();
+                for index in 0..data_len / mem::size_of::<c_int>() {
+                    let fd = OwnedFd::from_raw_fd(ptr::read_unaligned(data.add(index)));
+                    #[cfg(not(target_os = "linux"))]
+                    libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+                    fds.push(fd);
+                }
+            }
+            cmsg = libc::CMSG_NXTHDR(header, cmsg);
+        }
+    }
+}
+
+/// Fills `buf` from `stream` and takes the descriptors sent beside those bytes. Returns `None`
+/// when the peer closed the socket before the first byte.
+///
+/// # Errors
+/// Returns [`Error::Io`] when reading fails, when the peer closes the socket inside `buf`, or
+/// when more than [`MAX_FDS`] descriptors arrive (those received are closed).
+pub fn receive_with_fds(stream: &UnixStream, buf: &mut [u8]) -> Result<Option<Vec<OwnedFd>>> {
+    let mut control = ControlBuffer::new(MAX_FDS);
+    let mut fds = Vec::new();
+    let mut filled = 0;
+    while filled < buf.len() {
+        let rest = &mut buf[filled..];
+        let mut iov = libc::iovec {
+            iov_base: rest.as_mut_ptr().cast(),
+            iov_len: rest.len(),
+        };
+        let mut header = empty_header();
+        header.msg_iov = &raw mut iov;
+        header.msg_iovlen = 1;
+        header.msg_control = control.as_mut_ptr();
+        header.msg_controllen = control_space(MAX_FDS) as ControlLen;
+        // SAFETY: the header points at `iov` and `control`, both alive for the call.
+        let read = unsafe { libc::recvmsg(stream.as_raw_fd(), &raw mut header, RECEIVE_FLAGS) };
+        let Ok(read) = usize::try_from(read) else {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error.into());
+        };
+        // SAFETY: `header` belongs to the recvmsg call that just returned.
+        unsafe { take_fds(&header, &mut fds) };
+        if header.msg_flags & libc::MSG_CTRUNC != 0 {
+            return Err(
+                io::Error::other("more file descriptors arrived than a frame carries").into(),
+            );
+        }
+        if read == 0 {
+            if filled == 0 && fds.is_empty() {
+                return Ok(None);
+            }
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+        }
+        filled += read;
+    }
+    Ok(Some(fds))
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
-        env, process,
+        env,
+        os::fd::AsFd,
+        process,
         sync::atomic::{AtomicU32, Ordering},
         thread,
     };
@@ -404,5 +587,74 @@ mod tests {
         assert!(parent.is_dir());
         assert_eq!(parent.uid(), current_uid());
         assert_eq!(dir.file_name(), Some(DIR_NAME.as_ref()));
+    }
+
+    fn file_with(temp: &TempRoot, name: &str, text: &str) -> fs::File {
+        let path = temp.root.join(name);
+        fs::write(&path, text).expect("writes the file");
+        let file = fs::File::open(&path).expect("opens the file");
+        fs::remove_file(&path).expect("unlinks the file");
+        file
+    }
+
+    fn read_all(fd: OwnedFd) -> String {
+        let mut text = String::new();
+        io::Read::read_to_string(&mut fs::File::from(fd), &mut text).expect("reads");
+        text
+    }
+
+    #[test]
+    fn test_send_with_fds_delivers_the_bytes_and_open_descriptors() {
+        let temp = TempRoot::new();
+        let (sender, receiver) = UnixStream::pair().expect("a socket pair");
+        let first = file_with(&temp, "first", "slot one");
+        let second = file_with(&temp, "second", "slot two");
+        let frame = [7_u8; 64];
+
+        send_with_fds(&sender, &frame, &[first.as_fd(), second.as_fd()]).expect("sends");
+        let mut received = [0_u8; 64];
+        let fds = receive_with_fds(&receiver, &mut received)
+            .expect("receives")
+            .expect("a frame");
+
+        assert_eq!(received, frame);
+        let texts: Vec<String> = fds.into_iter().map(read_all).collect();
+        assert_eq!(texts, ["slot one", "slot two"]);
+    }
+
+    #[test]
+    fn test_receive_with_fds_reads_frames_sent_without_descriptors() {
+        let (sender, receiver) = UnixStream::pair().expect("a socket pair");
+
+        send_with_fds(&sender, &[1, 2, 3, 4], &[]).expect("sends");
+        let mut received = [0_u8; 4];
+        let fds = receive_with_fds(&receiver, &mut received).expect("receives");
+
+        assert_eq!(received, [1, 2, 3, 4]);
+        assert!(fds.is_some_and(|fds| fds.is_empty()));
+    }
+
+    #[test]
+    fn test_receive_with_fds_after_the_peer_closes_returns_none() {
+        let (sender, receiver) = UnixStream::pair().expect("a socket pair");
+        drop(sender);
+
+        let mut received = [0_u8; 64];
+
+        assert!(matches!(
+            receive_with_fds(&receiver, &mut received),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn test_send_with_fds_refuses_descriptors_without_bytes() {
+        let temp = TempRoot::new();
+        let (sender, _receiver) = UnixStream::pair().expect("a socket pair");
+        let file = file_with(&temp, "lonely", "x");
+
+        let result = send_with_fds(&sender, &[], &[file.as_fd()]);
+
+        assert!(matches!(result, Err(Error::Io(_))));
     }
 }

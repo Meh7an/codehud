@@ -2,6 +2,9 @@
 //! (the app socket, or one game's surface endpoint) and serves it.
 //!
 //! The Unix socket transport lives in [`unix`]; the Windows named pipe transport comes in M6.1.
+//! The surface slots' OS handles travel beside the frames: as file descriptors on a Unix socket
+//! ([`unix::send_with_fds`]), through the plate's Mach service on macOS ([`mach`]), and
+//! duplicated into the game process on Windows ([`windows::duplicate_into`]).
 
 use std::{
     io::{Read, Write},
@@ -13,8 +16,12 @@ use crate::{
     protocol::{Message, read_frame, write_frame},
 };
 
+#[cfg(target_os = "macos")]
+pub mod mach;
 #[cfg(unix)]
 pub mod unix;
+#[cfg(windows)]
+pub mod windows;
 
 /// One open connection that carries frames both ways.
 pub trait Connection: Read + Write {

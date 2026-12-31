@@ -14,6 +14,8 @@ mod recipe;
 mod renderer;
 mod scene;
 mod shape;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod shared_target;
 mod spring;
 mod target;
 mod text;
@@ -26,6 +28,8 @@ pub use recipe::{Plate, PlateRecipe};
 pub use renderer::{Frame, Renderer};
 pub use scene::{Item, Layer, Point, Rect, Scene, Transform};
 pub use shape::{BoxShadow, Fill, Gloss, Outline, Shape, Stops};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub use shared_target::SharedTarget;
 pub use spring::{Curve, Motion, Transition};
 pub use target::{FrameStatus, OffscreenTarget, WindowTarget};
 pub use text::{Align, IconRun, TextBlock, TextOptions};
@@ -52,6 +56,18 @@ pub enum Error {
     /// A surface reported a validation error.
     #[error("the window surface reported a validation error")]
     Validation,
+    /// No adapter is the GPU the game renders on.
+    #[error("no graphics adapter matches the game's GPU")]
+    NoGameAdapter,
+    /// The game can open none of the slots this GPU can share.
+    #[error("the game cannot open any shared slot this GPU can make")]
+    NoSharedMemory,
+    /// A system graphics call for the shared slots failed.
+    #[error("the shared slots failed: {0}")]
+    Share(String),
+    /// Handing the slots' handles to the game failed.
+    #[error(transparent)]
+    Transport(#[from] codehud_shared::Error),
 }
 
 /// The renderer's result type.

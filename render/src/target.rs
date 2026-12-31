@@ -186,32 +186,60 @@ impl OffscreenTarget {
     /// # Errors
     /// Fails when the copy cannot be mapped.
     pub fn read(&self, gpu: &Gpu) -> Result<Vec<u8>> {
-        let row = self.width * 4;
-        let padded =
-            row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size: u64::from(padded) * u64::from(self.height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let readback = Readback::new(gpu, self.width, self.height);
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("readback"),
             });
+        readback.record(&mut encoder, &self.texture);
+        gpu.queue.submit([encoder.finish()]);
+        let mut pixels = Vec::with_capacity((self.width * self.height * 4) as usize);
+        readback.read_rows(gpu, |_, row| pixels.extend_from_slice(row))?;
+        Ok(pixels)
+    }
+}
+
+/// A buffer an RGBA texture of one size is copied into and read from on the CPU.
+pub(crate) struct Readback {
+    buffer: wgpu::Buffer,
+    width: u32,
+    height: u32,
+    padded_row: u32,
+}
+
+impl Readback {
+    pub(crate) fn new(gpu: &Gpu, width: u32, height: u32) -> Self {
+        let padded_row = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: u64::from(padded_row) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Self {
+            buffer,
+            width,
+            height,
+            padded_row,
+        }
+    }
+
+    /// Records the copy of `texture`, which has this size, into the buffer.
+    pub(crate) fn record(&self, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) {
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
+                texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
+                buffer: &self.buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(padded),
+                    bytes_per_row: Some(self.padded_row),
                     rows_per_image: Some(self.height),
                 },
             },
@@ -221,11 +249,15 @@ impl OffscreenTarget {
                 depth_or_array_layers: 1,
             },
         );
-        gpu.queue.submit([encoder.finish()]);
+    }
+
+    /// Waits for the submitted copy and hands each row, top first, to `row` with its index.
+    pub(crate) fn read_rows(&self, gpu: &Gpu, mut row: impl FnMut(usize, &[u8])) -> Result<()> {
         let (sender, receiver) = mpsc::channel();
-        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-            let _ = sender.send(result);
-        });
+        self.buffer
+            .map_async(wgpu::MapMode::Read, .., move |result| {
+                let _ = sender.send(result);
+            });
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|error| Error::Readback(error.to_string()))?;
@@ -233,13 +265,17 @@ impl OffscreenTarget {
             .recv()
             .map_err(|error| Error::Readback(error.to_string()))?
             .map_err(|error| Error::Readback(error.to_string()))?;
-        let view = buffer
-            .get_mapped_range(..)
-            .map_err(|error| Error::Readback(error.to_string()))?;
-        let mut pixels = Vec::with_capacity((row * self.height) as usize);
-        for line in view.chunks_exact(padded as usize) {
-            pixels.extend_from_slice(&line[..row as usize]);
+        {
+            let view = self
+                .buffer
+                .get_mapped_range(..)
+                .map_err(|error| Error::Readback(error.to_string()))?;
+            let width = (self.width * 4) as usize;
+            for (index, line) in view.chunks_exact(self.padded_row as usize).enumerate() {
+                row(index, &line[..width]);
+            }
         }
-        Ok(pixels)
+        self.buffer.unmap();
+        Ok(())
     }
 }

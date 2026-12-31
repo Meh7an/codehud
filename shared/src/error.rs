@@ -56,6 +56,20 @@ pub enum Error {
         /// The socket's path.
         path: PathBuf,
     },
+    /// A Mach call failed on macOS.
+    #[error("{call} failed with Mach error {code:#x}")]
+    Mach {
+        /// The call.
+        call: &'static str,
+        /// The `kern_return_t` it gave.
+        code: i32,
+    },
+    /// The plate's Mach service answered with a message that is not a slot reply.
+    #[error("the plate's Mach service sent an unexpected reply (id {id:#x})")]
+    UnexpectedMachReply {
+        /// The message id received.
+        id: i32,
+    },
 }
 
 /// Result type returned by `codehud-shared`.

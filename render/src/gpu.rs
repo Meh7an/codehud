@@ -39,8 +39,24 @@ impl Gpu {
         Self::open(instance, Some(surface))
     }
 
-    fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self> {
-        let adapter = [false, true]
+    /// A device on the GPU the game renders on, for the slots of a
+    /// [`crate::SharedTarget`]: the adapter with the game's LUID on Windows or device UUID on
+    /// Linux (any adapter on Linux when none matches, which then shares by a CPU copy), and the
+    /// default Metal device on macOS, where games send no GPU id.
+    ///
+    /// # Errors
+    /// Returns [`Error::NoGameAdapter`] on Windows when no adapter has the game's LUID, and the
+    /// errors of [`Gpu::headless`] otherwise.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub fn for_game(game: codehud_shared::surface::GpuId) -> Result<Self> {
+        crate::shared_target::open_for_game(game)
+    }
+
+    pub(crate) fn request_adapter(
+        instance: &wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<wgpu::Adapter> {
+        [false, true]
             .into_iter()
             .find_map(|fallback| {
                 block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -51,9 +67,23 @@ impl Gpu {
                 }))
                 .ok()
             })
-            .ok_or(Error::NoAdapter)?;
+            .ok_or(Error::NoAdapter)
+    }
+
+    fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self> {
+        let adapter = Self::request_adapter(&instance, surface)?;
+        Self::with_adapter(instance, adapter, wgpu::Features::empty())
+    }
+
+    /// A device on `adapter` with `features`, which the caller checked the adapter has.
+    pub(crate) fn with_adapter(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        features: wgpu::Features,
+    ) -> Result<Self> {
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("codehud render"),
+            required_features: features,
             ..Default::default()
         }))?;
         Ok(Self {
