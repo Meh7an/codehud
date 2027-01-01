@@ -367,12 +367,7 @@ impl Control for ChangePreview {
         if !contains(zone, point) {
             return None;
         }
-        let offset = if point.y >= thumb.y && point.y < thumb.y + thumb.height {
-            point.y - thumb.y
-        } else {
-            thumb.height / 2.0
-        };
-        self.grab_offset = Some(offset);
+        self.grab_offset = Some(ScrollBar::hold(thumb, point.y));
         self.drag(point, now);
         Some(Outcome::Unchanged)
     }
@@ -381,9 +376,8 @@ impl Control for ChangePreview {
         let (Some(offset), Some((track, thumb))) = (self.grab_offset, self.bar_rects()) else {
             return Outcome::Unchanged;
         };
-        let travel = (track.height - thumb.height).max(1.0);
-        let along = ((point.y - offset - track.y) / travel).clamp(0.0, 1.0);
-        let to = Point::new(self.scroll.x, along * self.max_scroll().y);
+        let y = ScrollBar::dragged(track, thumb, offset, point.y, self.max_scroll().y);
+        let to = Point::new(self.scroll.x, y);
         self.scroll_to(to, now);
         Outcome::Unchanged
     }

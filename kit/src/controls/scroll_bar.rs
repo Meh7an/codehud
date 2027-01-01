@@ -8,7 +8,7 @@ use crate::look::Look;
 /// pointed at, focused or scrolling, then faded out `timing.scrollbar-linger` after the last
 /// scroll.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ScrollBar {
+pub(crate) struct ScrollBar {
     width: f32,
     inset: f32,
     min_length: f32,
@@ -18,7 +18,7 @@ pub(super) struct ScrollBar {
 }
 
 impl ScrollBar {
-    pub(super) fn new(now: Instant) -> Self {
+    pub(crate) fn new(now: Instant) -> Self {
         Self {
             width: 0.0,
             inset: 0.0,
@@ -30,7 +30,7 @@ impl ScrollBar {
     }
 
     /// Takes its sizes and linger from `look`.
-    pub(super) fn set_look(&mut self, look: &Look) {
+    pub(crate) fn set_look(&mut self, look: &Look) {
         let tokens = look.tokens;
         self.width = tokens.size.scrollbar.width;
         self.inset = tokens.size.scrollbar.inset;
@@ -39,13 +39,13 @@ impl ScrollBar {
     }
 
     /// The box scrolled at `now`: the bar stays shown a while.
-    pub(super) fn scrolled(&mut self, now: Instant) {
+    pub(crate) fn scrolled(&mut self, now: Instant) {
         self.linger_until = Some(now + self.linger);
     }
 
     /// Fades toward shown or hidden; `wanted` is whether the box asks for it besides a recent
     /// scroll.
-    pub(super) fn sync(&mut self, look: &Look, scrolls: bool, wanted: bool, now: Instant) {
+    pub(crate) fn sync(&mut self, look: &Look, scrolls: bool, wanted: bool, now: Instant) {
         if self.linger_until.is_some_and(|until| now >= until) {
             self.linger_until = None;
         }
@@ -57,18 +57,18 @@ impl ScrollBar {
     }
 
     /// When it next needs a sync.
-    pub(super) fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         self.linger_until
     }
 
     /// Whether it is fading at `now`.
-    pub(super) fn animating(&self, now: Instant) -> bool {
+    pub(crate) fn animating(&self, now: Instant) -> bool {
         !self.fade.is_done(now)
     }
 
     /// The track and thumb for a view `view_height` tall at `top`, showing `content_height` of
     /// content scrolled down by `scroll` of `max_scroll`, against the inside of `right`.
-    pub(super) fn rects(
+    pub(crate) fn rects(
         &self,
         right: f32,
         top: f32,
@@ -94,8 +94,24 @@ impl ScrollBar {
         Some((track, Rect::new(track.x, thumb_top, track.width, length)))
     }
 
+    /// Where a drag holds `thumb` when the pointer goes down at `y`: the pressed spot on the
+    /// thumb, else its middle (the thumb jumps there).
+    pub(crate) fn hold(thumb: Rect, y: f32) -> f32 {
+        if y >= thumb.y && y < thumb.y + thumb.height {
+            y - thumb.y
+        } else {
+            thumb.height / 2.0
+        }
+    }
+
+    /// The scroll, out of `max_scroll`, that puts `thumb` held `hold` from its top under `y`.
+    pub(crate) fn dragged(track: Rect, thumb: Rect, hold: f32, y: f32, max_scroll: f32) -> f32 {
+        let travel = (track.height - thumb.height).max(1.0);
+        ((y - hold - track.y) / travel).clamp(0.0, 1.0) * max_scroll
+    }
+
     /// Draws the thumb at its fade's opacity at `now`.
-    pub(super) fn paint(
+    pub(crate) fn paint(
         &self,
         scene: &mut Scene,
         rects: Option<(Rect, Rect)>,

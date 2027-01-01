@@ -123,7 +123,8 @@ impl GameSettings {
 
     /// The HUD size in this game; the desktop size unless the game has its own (D052).
     pub fn size(&self, settings: &Settings) -> HudSize {
-        self.size.unwrap_or_else(|| settings.general.size())
+        self.size
+            .map_or_else(|| settings.general.size(), HudSize::within_range)
     }
 
     /// Quiet mode in this game; the desktop value unless the game has its own.

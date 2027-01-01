@@ -2,7 +2,7 @@
 //! falls back to the design's default, so a default changed later reaches everyone who never
 //! picked their own.
 
-use codehud_theme::{DESIGNS, DesignId};
+use codehud_theme::{DESIGNS, DesignId, Theme, groups::ScaleHudSize, tokens};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -75,17 +75,33 @@ pub enum Motion {
     Off,
 }
 
-/// The HUD size in percent, in whole steps of 10, as the size slider moves. The design gives no
-/// smallest or largest size yet.
+/// The HUD size in percent, in whole steps of 10, as the size slider moves from
+/// [`HudSize::min`] to [`HudSize::max`] (D114).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
 pub struct HudSize(u16);
 
 impl HudSize {
-    /// The slider's step, in percent (component sheet, size slider).
+    /// The slider's step, in percent (`scale.hud-size.step`, D114).
     pub const STEP: u16 = 10;
     /// 100%, as the General and size slider frames show it.
     pub const DEFAULT: Self = Self(100);
+
+    /// The smallest size the slider offers (`scale.hud-size.min`).
+    pub fn min() -> Self {
+        Self(hud_size_scale().min as u16)
+    }
+
+    /// The largest size the slider offers (`scale.hud-size.max`).
+    pub fn max() -> Self {
+        Self(hud_size_scale().max as u16)
+    }
+
+    /// This size inside the slider's range: one stored outside it reads as the nearest end,
+    /// and the file keeps it.
+    pub fn within_range(self) -> Self {
+        Self(self.0.clamp(Self::min().0, Self::max().0))
+    }
 
     /// `percent` as a size; `None` unless it is a positive multiple of [`HudSize::STEP`].
     pub const fn new(percent: u16) -> Option<Self> {
@@ -119,6 +135,11 @@ impl From<HudSize> for u16 {
     fn from(size: HudSize) -> Self {
         size.0
     }
+}
+
+/// The size slider's range and step, the same in every theme and design.
+fn hud_size_scale() -> &'static ScaleHudSize {
+    &tokens(Theme::Dark, DesignId::DEFAULT).scale.hud_size
 }
 
 /// Settings, General.
@@ -155,9 +176,9 @@ impl General {
         self.corner.unwrap_or(Corner::BottomRight)
     }
 
-    /// The HUD size; [`HudSize::DEFAULT`] by default.
+    /// The HUD size inside the slider's range; [`HudSize::DEFAULT`] by default.
     pub fn size(&self) -> HudSize {
-        self.size.unwrap_or(HudSize::DEFAULT)
+        self.size.unwrap_or(HudSize::DEFAULT).within_range()
     }
 
     /// The density; Comfortable by default (D054).
@@ -585,6 +606,24 @@ mod tests {
         assert_eq!(notice, None);
         assert!(settings.games.inside_games_answered());
         assert!(!settings.games.inside_games());
+    }
+
+    #[test]
+    fn test_hud_size_reads_inside_the_tokens_range_and_keeps_what_was_stored() {
+        let scale = hud_size_scale();
+        let (settings, notice) = load_text("schema = 1\n[general]\nsize = 200\n");
+
+        assert_eq!(notice, None);
+        assert_eq!(f32::from(HudSize::STEP), scale.step);
+        assert_eq!(HudSize::min().percent(), 100);
+        assert_eq!(HudSize::max().percent(), 150);
+        assert_eq!(settings.general.size, HudSize::new(200));
+        assert_eq!(settings.general.size(), HudSize::max());
+        let small = General {
+            size: HudSize::new(50),
+            ..General::default()
+        };
+        assert_eq!(small.size(), HudSize::min());
     }
 
     #[test]

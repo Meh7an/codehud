@@ -139,6 +139,12 @@ impl Navigator {
         }
     }
 
+    /// Takes the repeat timing and the stick's dead zone from `look`, keeping what is held.
+    pub(crate) fn set_look(&mut self, look: Look) {
+        self.look = look;
+        self.dead_zone = InputConfig::from_tokens(look.tokens).stick.dead_zone;
+    }
+
     /// The steps `event` gives, with the kind of device it came from; `None` when it asks
     /// nothing of the cursor.
     pub(crate) fn handle(&mut self, event: &InputEvent, now: Instant) -> Option<(Device, Nav)> {

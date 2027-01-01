@@ -496,6 +496,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "codehud-ui"
+version = "0.1.0"
+dependencies = [
+ "codehud-core",
+ "codehud-kit",
+ "codehud-render",
+ "png",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

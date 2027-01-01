@@ -2,20 +2,25 @@ use std::time::Instant;
 
 use accesskit::{Action, ActionRequest, Affine, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 use codehud_core::InputEvent;
-use codehud_render::{Curve, MeasureText, Point, Rect, Scene, Size, Transition};
+use codehud_render::{Curve, Layer, MeasureText, Point, Rect, Scene, Size, Transform, Transition};
 
 use crate::{
-    control::{Control, Editing, Nudge, Outcome, Paint, contains},
+    control::{Control, Editing, Nudge, Outcome, Paint, access_rect, contains, outline_reach},
     editing::{Clipboard, MemoryClipboard},
-    input::{Device, Direction, Nav, Navigator, PointerEvent},
+    input::{Click, Device, Direction, Nav, Navigator, PointerEvent},
     keymap::Keymap,
     look::Look,
+    pane::Pane,
     state::{State, Status, Visual},
 };
 
 /// A control held by a [`Kit`], in the order it was added (its place in focus order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id(usize);
+
+/// A scrolling area of a [`Kit`]'s window (D113), holding the controls added into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PaneId(usize);
 
 /// What happened to a window's controls, for their owner to act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,20 +56,27 @@ struct Entry {
     control: Box<dyn Control>,
     scales: Vec<Transition>,
     working_since: Instant,
+    shown: bool,
+    pane: Option<usize>,
+    description: Option<String>,
 }
 
 /// The controls of one window: their focus order (the order they were added), the one cursor,
-/// the pointer, presses, scale springs and the AccessKit tree. The cursor shows as aimed after
-/// a controller, as focused after a key, and not at all after the pointer.
+/// the pointer, presses, scale springs, scrolling panes and the AccessKit tree. The cursor
+/// shows as aimed after a controller, as focused after a key, and not at all after the
+/// pointer. Hidden controls are neither drawn, reached nor read.
 pub struct Kit {
     look: Look,
     entries: Vec<Entry>,
+    panes: Vec<Pane>,
     navigator: Navigator,
     device: Device,
     cursor: Option<Spot>,
     hovered: Option<Spot>,
     pressed: Option<Press>,
     grabbed: Option<usize>,
+    grabbed_pane: Option<usize>,
+    pointer: Option<Point>,
     clipboard: Box<dyn Clipboard>,
     keymap: Keymap,
 }
@@ -88,15 +100,34 @@ impl Kit {
         Self {
             look,
             entries: Vec::new(),
+            panes: Vec::new(),
             navigator: Navigator::new(look),
             device: Device::default(),
             cursor: None,
             hovered: None,
             pressed: None,
             grabbed: None,
+            grabbed_pane: None,
+            pointer: None,
             clipboard: Box::new(MemoryClipboard::default()),
             keymap: Keymap::native(),
         }
+    }
+
+    /// Draws with `look` from now on: the system's theme or contrast changed, or the motion
+    /// setting. Each control is placed again where it was; an owner whose layout depends on
+    /// the look places them again after.
+    pub fn set_look(&mut self, look: Look, text: &mut dyn MeasureText, now: Instant) {
+        self.look = look;
+        self.navigator.set_look(look);
+        for pane in &mut self.panes {
+            pane.set_look(&look);
+        }
+        for index in 0..self.entries.len() {
+            let rect = self.entries[index].control.rect();
+            self.place_at(index, rect, text, now);
+        }
+        self.update_scales(now);
     }
 
     /// Sets the clipboard text fields copy to and paste from: the system's; a clipboard kept
@@ -116,7 +147,8 @@ impl Kit {
     #[must_use]
     pub fn text_input(&self) -> Option<Rect> {
         let spot = self.text_target()?;
-        self.entries[spot.index].control.text_caret()
+        let caret = self.entries[spot.index].control.text_caret()?;
+        Some(self.to_window(spot.index, caret))
     }
 
     /// The window's look.
@@ -127,12 +159,91 @@ impl Kit {
 
     /// Adds `control` after the others in focus order.
     pub fn add(&mut self, control: impl Control) -> Id {
+        self.push(Box::new(control), None)
+    }
+
+    /// Adds a scrolling area; place it with [`Self::place_pane`] and fill it with
+    /// [`Self::add_in`].
+    pub fn add_pane(&mut self) -> PaneId {
+        self.panes.push(Pane::new(&self.look, Instant::now()));
+        PaneId(self.panes.len() - 1)
+    }
+
+    /// Adds `control` into `pane`, after the others in focus order. Place it as if the pane
+    /// were not scrolled.
+    pub fn add_in(&mut self, pane: PaneId, control: impl Control) -> Id {
+        let pane = (pane.0 < self.panes.len()).then_some(pane.0);
+        self.push(Box::new(control), pane)
+    }
+
+    /// Shows `view` of `pane`, its content `content_height` tall from the view's top, keeping
+    /// its scroll inside the content.
+    pub fn place_pane(&mut self, pane: PaneId, view: Rect, content_height: f32) {
+        if let Some(pane) = self.panes.get_mut(pane.0) {
+            pane.place(view, content_height);
+        }
+    }
+
+    /// How far `pane` is scrolled down, in logical px.
+    #[must_use]
+    pub fn pane_scroll(&self, pane: PaneId) -> f32 {
+        self.panes.get(pane.0).map_or(0.0, Pane::scroll)
+    }
+
+    /// Shows or hides control `id`. A hidden control is closed and loses the cursor, the
+    /// pointer and any press; it is neither drawn, reached nor read until shown again.
+    pub fn set_shown(&mut self, id: Id, shown: bool, now: Instant) {
+        let Some(entry) = self.entries.get_mut(id.0) else {
+            return;
+        };
+        if entry.shown == shown {
+            return;
+        }
+        entry.shown = shown;
+        if !shown {
+            entry.control.close(now);
+            if self.grabbed == Some(id.0) {
+                entry.control.release(now);
+                self.grabbed = None;
+            }
+            let here = |spot: Option<Spot>| spot.is_some_and(|spot| spot.index == id.0);
+            if here(self.cursor) {
+                self.cursor = None;
+            }
+            if here(self.hovered) {
+                self.hovered = None;
+            }
+            if here(self.pressed.map(|press| press.spot)) {
+                self.pressed = None;
+            }
+        }
+        self.update_scales(now);
+    }
+
+    /// Whether control `id` is shown.
+    #[must_use]
+    pub fn is_shown(&self, id: Id) -> bool {
+        self.entries.get(id.0).is_some_and(|entry| entry.shown)
+    }
+
+    /// Sets what control `id` is read with as its description when it has no note of its
+    /// own: the hint under a setting's name.
+    pub fn set_description(&mut self, id: Id, description: Option<String>) {
+        if let Some(entry) = self.entries.get_mut(id.0) {
+            entry.description = description;
+        }
+    }
+
+    fn push(&mut self, control: Box<dyn Control>, pane: Option<usize>) -> Id {
         let now = Instant::now();
         let parts = control.parts().len().max(1);
         self.entries.push(Entry {
-            control: Box::new(control),
+            control,
             scales: vec![Transition::at_rest(1.0, now); parts],
             working_since: now,
+            shown: true,
+            pane,
+            description: None,
         });
         Id(self.entries.len() - 1)
     }
@@ -162,13 +273,17 @@ impl Kit {
 
     /// Lays control `id` out in `rect`.
     pub fn place(&mut self, id: Id, rect: Rect, text: &mut dyn MeasureText) {
-        let now = Instant::now();
-        let look = self.look;
-        if let Some(entry) = self.entries.get_mut(id.0) {
-            entry.control.place(rect, &look, text);
-            let parts = entry.control.parts().len().max(1);
-            entry.scales.resize(parts, Transition::at_rest(1.0, now));
+        if id.0 < self.entries.len() {
+            self.place_at(id.0, rect, text, Instant::now());
         }
+    }
+
+    fn place_at(&mut self, index: usize, rect: Rect, text: &mut dyn MeasureText, now: Instant) {
+        let look = self.look;
+        let entry = &mut self.entries[index];
+        entry.control.place(rect, &look, text);
+        let parts = entry.control.parts().len().max(1);
+        entry.scales.resize(parts, Transition::at_rest(1.0, now));
     }
 
     /// Sets what the owner says about control `id`. A control that stops taking input loses
@@ -190,13 +305,14 @@ impl Kit {
     /// Puts the cursor on control `id` (a dialog's safe button, D059), shown as `device` last
     /// moved it.
     pub fn focus(&mut self, id: Id, device: Device, now: Instant) {
-        if let Some(entry) = self.entries.get(id.0) {
+        if let Some(entry) = self.entries.get(id.0).filter(|entry| entry.shown) {
             self.cursor = Some(Spot {
                 index: id.0,
                 part: entry.control.entry_part(),
             });
             self.device = device;
             self.pressed = None;
+            self.reveal_cursor(now);
             self.update_scales(now);
         }
     }
@@ -259,20 +375,35 @@ impl Kit {
         let mut events = Vec::new();
         match event {
             PointerEvent::Moved(point) => {
+                self.pointer = Some(point);
                 self.hovered = self.hit(point);
-                if let Some(index) = self.grabbed {
-                    let outcome = self.entries[index].control.drag(point, now);
+                if let Some(pane) = self.grabbed_pane {
+                    self.panes[pane].drag(point, now);
+                } else if let Some(index) = self.grabbed {
+                    let at = self.to_content(index, point);
+                    let outcome = self.entries[index].control.drag(at, now);
                     self.report(index, outcome, &mut events, now);
                 }
             }
-            PointerEvent::Left => self.hovered = None,
+            PointerEvent::Left => {
+                self.pointer = None;
+                self.hovered = None;
+            }
             PointerEvent::Down(click) => {
+                self.pointer = Some(click.at);
                 let hit = self.hit(click.at);
                 self.hovered = hit;
+                let bar = self
+                    .pane_at(click.at)
+                    .filter(|_| self.open_index().is_none());
                 if let Some(open) = self.open_index()
                     && hit.is_none_or(|spot| spot.index != open)
                 {
                     self.close(open, &mut events, now);
+                } else if let Some(pane) = bar
+                    && self.panes[pane].grab(click.at, now)
+                {
+                    self.grabbed_pane = Some(pane);
                 } else if let Some(spot) = hit.filter(|spot| self.takes_input(*spot)) {
                     let control = &self.entries[spot.index].control;
                     let text = control.takes_text(spot.part);
@@ -288,7 +419,11 @@ impl Kit {
                             by_pointer: true,
                         });
                     }
-                    let grab = self.entries[spot.index].control.grab(spot.part, click, now);
+                    let local = Click {
+                        at: self.to_content(spot.index, click.at),
+                        ..click
+                    };
+                    let grab = self.entries[spot.index].control.grab(spot.part, local, now);
                     if let Some(outcome) = grab {
                         self.grabbed = Some(spot.index);
                         self.report(spot.index, outcome, &mut events, now);
@@ -296,7 +431,11 @@ impl Kit {
                 }
             }
             PointerEvent::Up(point) => {
+                self.pointer = Some(point);
                 self.hovered = self.hit(point);
+                if let Some(pane) = self.grabbed_pane.take() {
+                    self.panes[pane].release();
+                }
                 if let Some(index) = self.grabbed.take() {
                     self.entries[index].control.release(now);
                 }
@@ -308,8 +447,11 @@ impl Kit {
                 }
             }
             PointerEvent::Wheel { at, dx, dy } => {
-                if let Some(spot) = self.hit(at) {
-                    self.entries[spot.index].control.wheel(dx, dy, now);
+                let taken = self
+                    .hit(at)
+                    .is_some_and(|spot| self.entries[spot.index].control.wheel(dx, dy, now));
+                if !taken && let Some(pane) = self.pane_at(at) {
+                    self.panes[pane].scroll_by(dy, now);
                 }
             }
         }
@@ -387,7 +529,9 @@ impl Kit {
     pub fn next_deadline(&self) -> Option<Instant> {
         self.entries
             .iter()
+            .filter(|entry| entry.shown)
             .filter_map(|entry| entry.control.deadline())
+            .chain(self.panes.iter().filter_map(Pane::deadline))
             .chain(self.navigator.next_deadline())
             .min()
     }
@@ -397,35 +541,73 @@ impl Kit {
     #[must_use]
     pub fn animating(&self, now: Instant) -> bool {
         let spinning = !self.look.spin.is_zero();
-        self.entries.iter().any(|entry| {
-            (spinning && entry.control.status() == Status::Working)
-                || entry.scales.iter().any(|scale| !scale.is_done(now))
-                || entry.control.animating(now)
-        })
+        let controls = self
+            .entries
+            .iter()
+            .filter(|entry| entry.shown)
+            .any(|entry| {
+                (spinning && entry.control.status() == Status::Working)
+                    || entry.scales.iter().any(|scale| !scale.is_done(now))
+                    || entry.control.animating(now)
+            });
+        controls || self.panes.iter().any(|pane| pane.animating(now))
     }
 
-    /// Draws every control into `scene` at `now`, an open one last so it lies over the
-    /// others.
+    /// Draws every shown control into `scene` at `now`, those in a pane inside its view moved
+    /// up by its scroll, and an open one last so it lies over the others.
     pub fn paint(&self, scene: &mut Scene, now: Instant) {
         let open = self.open_index();
-        let order = (0..self.entries.len())
-            .filter(|index| Some(*index) != open)
-            .chain(open);
-        for index in order {
-            let entry = &self.entries[index];
-            let visuals: Vec<Visual> = (0..entry.scales.len())
-                .map(|part| self.visual(Id(index), part))
-                .collect();
-            let scales: Vec<f32> = entry.scales.iter().map(|scale| scale.value(now)).collect();
-            let paint = Paint {
-                look: &self.look,
-                now,
-                visuals: &visuals,
-                scales: &scales,
-                working_since: entry.working_since,
-            };
-            entry.control.paint(scene, &paint);
+        let mut panes = vec![Scene::new(); self.panes.len()];
+        for (index, entry) in self.entries.iter().enumerate() {
+            if !entry.shown || Some(index) == open {
+                continue;
+            }
+            match entry.pane {
+                Some(pane) => self.paint_entry(index, &mut panes[pane], now),
+                None => self.paint_entry(index, scene, now),
+            }
         }
+        for (index, (pane, inner)) in self.panes.iter().zip(panes).enumerate() {
+            if !self.pane_live(index) {
+                continue;
+            }
+            scene.push(scrolled(pane, pane.shown(), inner));
+            pane.paint_bar(scene, &self.look, now);
+        }
+        let Some(index) = open else {
+            return;
+        };
+        let entry = &self.entries[index];
+        match entry.pane {
+            Some(pane) => {
+                let mut inner = Scene::new();
+                self.paint_entry(index, &mut inner, now);
+                let bounds = entry
+                    .control
+                    .parts()
+                    .into_iter()
+                    .fold(entry.control.rect(), |all, part| all.union(part))
+                    .grow(outline_reach(&self.look));
+                scene.push(scrolled(&self.panes[pane], bounds, inner));
+            }
+            None => self.paint_entry(index, scene, now),
+        }
+    }
+
+    fn paint_entry(&self, index: usize, scene: &mut Scene, now: Instant) {
+        let entry = &self.entries[index];
+        let visuals: Vec<Visual> = (0..entry.scales.len())
+            .map(|part| self.visual(Id(index), part))
+            .collect();
+        let scales: Vec<f32> = entry.scales.iter().map(|scale| scale.value(now)).collect();
+        let paint = Paint {
+            look: &self.look,
+            now,
+            visuals: &visuals,
+            scales: &scales,
+            working_since: entry.working_since,
+        };
+        entry.control.paint(scene, &paint);
     }
 
     /// The window's AccessKit tree: a root holding every control in focus order, with the
@@ -437,7 +619,11 @@ impl Kit {
         let root = NodeId(0);
         let mut nodes = Vec::new();
         let mut children = Vec::new();
+        let mut pane_children = vec![Vec::new(); self.panes.len()];
         for (index, entry) in self.entries.iter().enumerate() {
+            if !entry.shown {
+                continue;
+            }
             let parts = entry.scales.len();
             let id = control_node(index);
             let part_ids: Vec<NodeId> = if parts > 1 {
@@ -456,8 +642,34 @@ impl Kit {
                 scales: &scales,
                 working_since: entry.working_since,
             };
-            nodes.extend(entry.control.nodes(id, &part_ids, &paint));
-            children.push(id);
+            let mut own = entry.control.nodes(id, &part_ids, &paint);
+            if own.is_empty() {
+                continue;
+            }
+            if let Some(description) = &entry.description
+                && let Some((_, node)) = own.iter_mut().find(|(node_id, _)| *node_id == id)
+                && node.description().is_none()
+            {
+                node.set_description(description.as_str());
+            }
+            match entry.pane {
+                Some(pane) => {
+                    if let Some((_, node)) = own.iter_mut().find(|(node_id, _)| *node_id == id) {
+                        node.add_action(Action::ScrollIntoView);
+                    }
+                    if pane_children[pane].is_empty() {
+                        children.push(pane_node(pane));
+                    }
+                    pane_children[pane].push(id);
+                }
+                None => children.push(id),
+            }
+            nodes.extend(own);
+        }
+        for (index, members) in pane_children.into_iter().enumerate() {
+            if !members.is_empty() {
+                nodes.push((pane_node(index), self.pane_access(index, members)));
+            }
         }
         let mut window = Node::new(Role::Window);
         window.set_children(children);
@@ -482,6 +694,17 @@ impl Kit {
         now: Instant,
     ) -> Vec<Event> {
         let mut events = Vec::new();
+        if let Some(pane) = self.node_pane(request.target_node) {
+            let page = self.panes[pane].page(self.margin());
+            let by = match request.action {
+                Action::ScrollUp => -page,
+                Action::ScrollDown => page,
+                _ => 0.0,
+            };
+            self.panes[pane].scroll_by(by, now);
+            self.update_scales(now);
+            return events;
+        }
         let Some(spot) = self.node_spot(request.target_node) else {
             return events;
         };
@@ -517,7 +740,9 @@ impl Kit {
             Action::Focus => {
                 self.cursor = Some(spot);
                 self.pressed = None;
+                self.reveal(spot, now);
             }
+            Action::ScrollIntoView => self.reveal(spot, now),
             _ => {
                 if let Some(nudge) = nudge.filter(|_| self.takes_input(spot)) {
                     let outcome = self.entries[spot.index].control.nudge(
@@ -537,6 +762,14 @@ impl Kit {
     }
 
     fn navigate(&mut self, nav: Nav, events: &mut Vec<Event>, now: Instant) {
+        let before = self.cursor;
+        self.steer(nav, events, now);
+        if self.cursor != before {
+            self.reveal_cursor(now);
+        }
+    }
+
+    fn steer(&mut self, nav: Nav, events: &mut Vec<Event>, now: Instant) {
         match nav {
             Nav::Next | Nav::Previous => {
                 if let Some(index) = self.open_index() {
@@ -546,10 +779,14 @@ impl Kit {
             }
             Nav::Step(direction) => self.step(direction, events, now),
             Nav::Page(direction) => {
-                self.nudge(Nudge::Page(direction), events, now);
+                if !self.nudge(Nudge::Page(direction), events, now) {
+                    self.scroll_cursor_pane(Nudge::Page(direction), now);
+                }
             }
             Nav::Edge(direction) => {
-                self.nudge(Nudge::Edge(direction), events, now);
+                if !self.nudge(Nudge::Edge(direction), events, now) {
+                    self.scroll_cursor_pane(Nudge::Edge(direction), now);
+                }
             }
             Nav::Press => {
                 self.pressed = self
@@ -633,8 +870,9 @@ impl Kit {
         };
         for _ in 0..count {
             index = (index + by).rem_euclid(count as isize);
-            let control = &self.entries[index as usize].control;
-            if control.takes_focus() && (!aim_only || control.takes_aim()) {
+            let entry = &self.entries[index as usize];
+            let control = &entry.control;
+            if entry.shown && control.takes_focus() && (!aim_only || control.takes_aim()) {
                 self.cursor = Some(Spot {
                     index: index as usize,
                     part: control.entry_part(),
@@ -704,21 +942,30 @@ impl Kit {
     fn takes_input(&self, spot: Spot) -> bool {
         self.entries
             .get(spot.index)
-            .is_some_and(|entry| entry.control.status().takes_input())
+            .is_some_and(|entry| entry.shown && entry.control.status().takes_input())
     }
 
     /// The topmost part under `point`: an open control first, then later controls over
-    /// earlier ones.
+    /// earlier ones. A control in a pane is hit only inside the pane's view, unless it is
+    /// open.
     fn hit(&self, point: Point) -> Option<Spot> {
         let part_at = |index: usize| {
-            let control = &self.entries[index].control;
-            if !control.takes_focus() {
+            let entry = &self.entries[index];
+            let control = &entry.control;
+            if !entry.shown || !control.takes_focus() {
                 return None;
             }
+            if let Some(pane) = entry.pane
+                && !control.is_open()
+                && !contains(self.panes[pane].view(), point)
+            {
+                return None;
+            }
+            let at = self.to_content(index, point);
             control
                 .parts()
                 .iter()
-                .position(|rect| contains(*rect, point))
+                .position(|rect| contains(*rect, at))
                 .map(|part| Spot { index, part })
         };
         if let Some(spot) = self.open_index().and_then(part_at) {
@@ -756,6 +1003,105 @@ impl Kit {
             }
             self.entries[index].control.sync(&look, &visuals, now);
         }
+        for index in 0..self.panes.len() {
+            let pointer_over = self.pane_live(index)
+                && self
+                    .pointer
+                    .is_some_and(|point| contains(self.panes[index].view(), point));
+            self.panes[index].sync(&look, pointer_over, now);
+        }
+    }
+
+    /// The window margin kept around a control scrolled into view (D113).
+    fn margin(&self) -> f32 {
+        self.look.tokens.space.layout.window_margin
+    }
+
+    /// Whether any shown control is in pane `index`: a pane drawn, scrolled and read.
+    fn pane_live(&self, index: usize) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.shown && entry.pane == Some(index))
+    }
+
+    /// The shown pane whose view holds `point`.
+    fn pane_at(&self, point: Point) -> Option<usize> {
+        (0..self.panes.len())
+            .find(|index| self.pane_live(*index) && contains(self.panes[*index].view(), point))
+    }
+
+    /// `point` in the window as a point where control `index` was placed.
+    fn to_content(&self, index: usize, point: Point) -> Point {
+        match self.entries[index].pane {
+            Some(pane) => self.panes[pane].content_point(point),
+            None => point,
+        }
+    }
+
+    /// `rect` where control `index` was placed as a rectangle in the window.
+    fn to_window(&self, index: usize, rect: Rect) -> Rect {
+        match self.entries[index].pane {
+            Some(pane) => self.panes[pane].window_rect(rect),
+            None => rect,
+        }
+    }
+
+    /// Scrolls the control at `spot` into its pane's view with the window margin around it.
+    fn reveal(&mut self, spot: Spot, now: Instant) {
+        let Some(pane) = self.entries[spot.index].pane else {
+            return;
+        };
+        let rect = self.entries[spot.index].control.rect();
+        let margin = self.margin();
+        self.panes[pane].reveal(rect, margin, now);
+    }
+
+    fn reveal_cursor(&mut self, now: Instant) {
+        if let Some(spot) = self.cursor {
+            self.reveal(spot, now);
+        }
+    }
+
+    /// Pages or jumps the pane the cursor is in, when the control there took no such key.
+    fn scroll_cursor_pane(&mut self, nudge: Nudge, now: Instant) {
+        let Some(pane) = self.cursor.and_then(|spot| self.entries[spot.index].pane) else {
+            return;
+        };
+        let margin = self.margin();
+        let pane = &mut self.panes[pane];
+        let page = pane.page(margin);
+        match nudge {
+            Nudge::Page(Direction::Up) => pane.scroll_by(-page, now),
+            Nudge::Page(Direction::Down) => pane.scroll_by(page, now),
+            Nudge::Edge(Direction::Up) => pane.scroll_to(0.0, now),
+            Nudge::Edge(Direction::Down) => pane.scroll_to(pane.max_scroll(), now),
+            _ => false,
+        };
+    }
+
+    /// The pane `node` stands for, if it is a pane's node.
+    fn node_pane(&self, node: NodeId) -> Option<usize> {
+        let index = usize::try_from(node.0.checked_sub(PANE_NODES)?).ok()?;
+        (index < self.panes.len()).then_some(index)
+    }
+
+    /// Pane `index`'s node: a scroll view holding `members`, its bounds and its members'
+    /// moved up by its scroll.
+    fn pane_access(&self, index: usize, members: Vec<NodeId>) -> Node {
+        let pane = &self.panes[index];
+        let mut node = Node::new(Role::ScrollView);
+        node.set_children(members);
+        node.set_bounds(access_rect(pane.shown()));
+        node.set_transform(Affine::translate((0.0, -f64::from(pane.scroll()))));
+        node.set_clips_children();
+        if pane.max_scroll() > 0.0 {
+            node.set_scroll_y(f64::from(pane.scroll()));
+            node.set_scroll_y_min(0.0);
+            node.set_scroll_y_max(f64::from(pane.max_scroll()));
+            node.add_action(Action::ScrollUp);
+            node.add_action(Action::ScrollDown);
+        }
+        node
     }
 
     fn spot_node(&self, spot: Spot) -> NodeId {
@@ -768,7 +1114,7 @@ impl Kit {
 
     fn node_spot(&self, node: NodeId) -> Option<Spot> {
         let index = usize::try_from(node.0 >> 8).ok()?.checked_sub(1)?;
-        let entry = self.entries.get(index)?;
+        let entry = self.entries.get(index).filter(|entry| entry.shown)?;
         let part = match node.0 & 0xff {
             0 => entry.control.entry_part(),
             low => usize::try_from(low - 1).ok()?,
@@ -788,8 +1134,30 @@ fn device_of(event: &InputEvent) -> Option<Device> {
     }
 }
 
+/// `inner`, drawn where `pane`'s controls were placed, clipped to `bounds` there and moved up by
+/// the pane's scroll.
+fn scrolled(pane: &Pane, bounds: Rect, inner: Scene) -> Layer {
+    Layer {
+        bounds,
+        scene: inner,
+        transform: Transform {
+            translate: Point::new(0.0, -pane.scroll()),
+            ..Transform::IDENTITY
+        },
+        opacity: 1.0,
+        raster_scale: 1.0,
+    }
+}
+
 fn control_node(index: usize) -> NodeId {
     NodeId((index as u64 + 1) << 8)
+}
+
+/// Pane nodes sit above every control's and part's node.
+const PANE_NODES: u64 = 1 << 48;
+
+fn pane_node(pane: usize) -> NodeId {
+    NodeId(PANE_NODES + pane as u64)
 }
 
 fn part_node(index: usize, part: usize) -> NodeId {
@@ -813,7 +1181,7 @@ mod tests {
     use crate::{
         BindingPart, Button, ButtonKind, Captured, ChangePreview, Click, CopyField, DesignTile,
         DiffLine, GameChip, GameIcon, GameRow, GameState, RemapField, Segmented, Select,
-        SetupSteps, SidebarItem, Slider, StatusBanner, StepCheck, Switch,
+        SetupSteps, SidebarItem, Slider, StatusBanner, StepCheck, Switch, Text, TextKind,
     };
 
     thread_local! {
@@ -1729,5 +2097,277 @@ mod tests {
         );
         assert_eq!(check.role(), Role::Status);
         assert!(check.is_busy());
+    }
+
+    fn node_of(tree: &TreeUpdate, node: NodeId) -> Option<Node> {
+        tree.nodes
+            .iter()
+            .find(|(node_id, _)| *node_id == node)
+            .map(|(_, node)| node.clone())
+    }
+
+    #[test]
+    fn test_a_hidden_control_is_passed_over_and_loses_the_cursor() {
+        let mut w = window();
+        let now = Instant::now();
+        w.kit.feed(&key(Key::Tab, true), now);
+        w.kit.feed(&key(Key::Tab, true), now);
+        assert_eq!(w.kit.cursor(), Some((w.switch, 0)));
+
+        w.kit.set_shown(w.switch, false, now);
+
+        assert_eq!(w.kit.cursor(), None);
+        assert!(!w.kit.is_shown(w.switch));
+        let mut order = Vec::new();
+        for _ in 0..3 {
+            w.kit.feed(&key(Key::Tab, true), now);
+            order.push(w.kit.cursor().map(|(id, _)| id));
+        }
+        assert_eq!(order, [Some(w.button), Some(w.segmented), Some(w.sidebar)]);
+        let at = center(&w.kit, w.switch);
+        w.kit.pointer(down(at), now);
+        assert!(w.kit.pointer(PointerEvent::Up(at), now).is_empty());
+        let tree = w.kit.accessibility(1.0);
+        assert!(node_of(&tree, control_node(w.switch.0)).is_none());
+        let click = ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: control_node(w.switch.0),
+            data: None,
+        };
+        assert!(w.kit.ask(&click, now).is_empty());
+
+        w.kit.set_shown(w.switch, true, now);
+
+        let tree = w.kit.accessibility(1.0);
+        assert!(node_of(&tree, control_node(w.switch.0)).is_some());
+    }
+
+    struct Scroller {
+        kit: Kit,
+        pane: PaneId,
+        item: Id,
+        rows: Vec<Id>,
+    }
+
+    /// A sidebar item beside a pane 300 px tall holding ten switches 100 px apart.
+    fn scroller() -> Scroller {
+        let tokens = tokens(Theme::Light, DesignId::DEFAULT);
+        let mut measure =
+            TextMeasure::new(tokens, &TextOptions::for_tokens(tokens, "en-US", false));
+        let mut kit = Kit::new(Look::new(tokens, Motion::Full));
+        let item = kit.add(SidebarItem::new(text::settings_nav_general(), Icon::Gear));
+        let size = kit.measure(item, &mut measure);
+        kit.place(
+            item,
+            Rect::new(0.0, 0.0, size.width, size.height),
+            &mut measure,
+        );
+        let pane = kit.add_pane();
+        kit.place_pane(pane, Rect::new(200.0, 0.0, 400.0, 300.0), 1000.0);
+        let rows: Vec<Id> = (0..10)
+            .map(|row| {
+                let id = kit.add_in(pane, Switch::unlabeled(format!("{}", row), false));
+                let size = kit.measure(id, &mut measure);
+                kit.place(
+                    id,
+                    Rect::new(240.0, 20.0 + row as f32 * 100.0, size.width, size.height),
+                    &mut measure,
+                );
+                id
+            })
+            .collect();
+        Scroller {
+            kit,
+            pane,
+            item,
+            rows,
+        }
+    }
+
+    /// Where control `id` shows in the window with its pane scrolled down by `scroll`.
+    fn scrolled_center(kit: &Kit, id: Id, scroll: f32) -> Point {
+        let at = center(kit, id);
+        Point::new(at.x, at.y - scroll)
+    }
+
+    #[test]
+    fn test_moving_to_a_control_out_of_view_scrolls_it_in_with_the_window_margin() {
+        let mut s = scroller();
+        let now = Instant::now();
+        let margin = s.kit.look().tokens.space.layout.window_margin;
+
+        for _ in 0..4 {
+            s.kit.feed(&key(Key::Tab, true), now);
+        }
+        assert_eq!(s.kit.cursor(), Some((s.rows[2], 0)));
+        assert_eq!(s.kit.pane_scroll(s.pane), 0.0);
+        s.kit.feed(&key(Key::Tab, true), now);
+
+        let rect = s.kit.entries[s.rows[3].0].control.rect();
+        let expected = (rect.y + rect.height + margin - 300.0).round();
+        assert_eq!(s.kit.cursor(), Some((s.rows[3], 0)));
+        assert_eq!(s.kit.pane_scroll(s.pane), expected);
+
+        s.kit.feed(&shift_tab(), now);
+        s.kit.feed(&shift_tab(), now);
+        s.kit.feed(&shift_tab(), now);
+        assert_eq!(s.kit.cursor(), Some((s.rows[0], 0)));
+        assert_eq!(s.kit.pane_scroll(s.pane), 0.0);
+        s.kit.feed(&shift_tab(), now);
+        assert_eq!(s.kit.cursor(), Some((s.item, 0)));
+        assert_eq!(s.kit.pane_scroll(s.pane), 0.0);
+    }
+
+    #[test]
+    fn test_the_wheel_scrolls_a_pane_and_clicks_land_where_its_controls_show() {
+        let mut s = scroller();
+        let now = Instant::now();
+
+        s.kit.pointer(
+            PointerEvent::Wheel {
+                at: Point::new(300.0, 150.0),
+                dx: 0.0,
+                dy: 200.0,
+            },
+            now,
+        );
+        assert_eq!(s.kit.pane_scroll(s.pane), 200.0);
+
+        let shown = scrolled_center(&s.kit, s.rows[3], 200.0);
+        s.kit.pointer(down(shown), now);
+        let events = s.kit.pointer(PointerEvent::Up(shown), now);
+        assert_eq!(events, [Event::Changed(s.rows[3])]);
+        assert!(s.kit.control::<Switch>(s.rows[3]).expect("switch").is_on());
+
+        let below = scrolled_center(&s.kit, s.rows[5], 200.0);
+        assert!(below.y > 300.0);
+        s.kit.pointer(down(below), now);
+        assert!(s.kit.pointer(PointerEvent::Up(below), now).is_empty());
+
+        s.kit.pointer(
+            PointerEvent::Wheel {
+                at: Point::new(100.0, 150.0),
+                dx: 0.0,
+                dy: 200.0,
+            },
+            now,
+        );
+        assert_eq!(s.kit.pane_scroll(s.pane), 200.0);
+    }
+
+    #[test]
+    fn test_page_keys_and_a_drag_on_the_bar_scroll_the_pane() {
+        let mut s = scroller();
+        let now = Instant::now();
+        let margin = s.kit.look().tokens.space.layout.window_margin;
+        s.kit.focus(s.rows[0], Device::Keyboard, now);
+
+        s.kit.feed(&key(Key::PageDown, true), now);
+        assert_eq!(s.kit.pane_scroll(s.pane), (300.0 - margin).round());
+        s.kit.feed(&key(Key::End, true), now);
+        assert_eq!(s.kit.pane_scroll(s.pane), 700.0);
+        s.kit.feed(&key(Key::Home, true), now);
+        assert_eq!(s.kit.pane_scroll(s.pane), 0.0);
+
+        s.kit.pointer(down(Point::new(597.0, 299.0)), now);
+        assert_eq!(s.kit.pane_scroll(s.pane), 700.0);
+        s.kit
+            .pointer(PointerEvent::Moved(Point::new(597.0, -40.0)), now);
+        assert_eq!(s.kit.pane_scroll(s.pane), 0.0);
+        s.kit
+            .pointer(PointerEvent::Up(Point::new(597.0, -40.0)), now);
+        s.kit
+            .pointer(PointerEvent::Moved(Point::new(597.0, 299.0)), now);
+        assert_eq!(s.kit.pane_scroll(s.pane), 0.0);
+    }
+
+    #[test]
+    fn test_a_pane_reads_as_a_scroll_view_moved_up_by_its_scroll() {
+        let mut s = scroller();
+        let now = Instant::now();
+        s.kit.pointer(
+            PointerEvent::Wheel {
+                at: Point::new(300.0, 150.0),
+                dx: 0.0,
+                dy: 200.0,
+            },
+            now,
+        );
+
+        let tree = s.kit.accessibility(1.0);
+        let window = node_of(&tree, NodeId(0)).expect("window");
+        let pane = node_of(&tree, pane_node(0)).expect("pane");
+        let row = node_of(&tree, control_node(s.rows[0].0)).expect("row");
+
+        assert_eq!(window.children(), [control_node(s.item.0), pane_node(0)]);
+        assert_eq!(pane.role(), Role::ScrollView);
+        assert_eq!(pane.children().len(), 10);
+        assert_eq!(pane.scroll_y(), Some(200.0));
+        assert_eq!(pane.scroll_y_max(), Some(700.0));
+        let coeffs = pane.transform().expect("transform").as_coeffs();
+        assert_eq!((coeffs[4], coeffs[5]), (0.0, -200.0));
+        assert!(row.supports_action(Action::ScrollIntoView));
+
+        let scroll_down = ActionRequest {
+            action: Action::ScrollDown,
+            target_tree: TreeId::ROOT,
+            target_node: pane_node(0),
+            data: None,
+        };
+        s.kit.ask(&scroll_down, now);
+        let margin = s.kit.look().tokens.space.layout.window_margin;
+        assert_eq!(s.kit.pane_scroll(s.pane), (200.0 + 300.0 - margin).round());
+        let into_view = ActionRequest {
+            action: Action::ScrollIntoView,
+            target_tree: TreeId::ROOT,
+            target_node: control_node(s.rows[0].0),
+            data: None,
+        };
+        s.kit.ask(&into_view, now);
+        assert_eq!(s.kit.pane_scroll(s.pane), 0.0);
+    }
+
+    #[test]
+    fn test_a_new_look_keeps_each_control_in_place() {
+        let mut w = window();
+        let now = Instant::now();
+        let before: Vec<Rect> = w.kit.entries.iter().map(|e| e.control.rect()).collect();
+        let dark = tokens(Theme::Dark, DesignId::DEFAULT);
+
+        MEASURE.with_borrow_mut(|measure| {
+            w.kit
+                .set_look(Look::new(dark, Motion::Reduced), measure, now);
+        });
+
+        let after: Vec<Rect> = w.kit.entries.iter().map(|e| e.control.rect()).collect();
+        assert_eq!(before, after);
+        assert!(std::ptr::eq(w.kit.look().tokens, dark));
+        assert_eq!(w.kit.look().motion, Motion::Reduced);
+    }
+
+    #[test]
+    fn test_text_reads_as_a_heading_or_a_label_and_a_hint_describes_its_control() {
+        let tokens = tokens(Theme::Light, DesignId::DEFAULT);
+        let mut kit = Kit::new(Look::new(tokens, Motion::Full));
+        let title = kit.add(Text::new(TextKind::Title, text::settings_nav_general()));
+        let name = kit.add(Text::new(TextKind::Name, text::settings_couch_label()));
+        let switch = kit.add(Switch::unlabeled(text::settings_couch_label(), false));
+        kit.set_description(switch, Some(text::settings_couch_hint().to_owned()));
+        let now = Instant::now();
+
+        kit.feed(&key(Key::Tab, true), now);
+
+        assert_eq!(kit.cursor(), Some((switch, 0)));
+        let tree = kit.accessibility(1.0);
+        let title = node_of(&tree, control_node(title.0)).expect("title");
+        let name = node_of(&tree, control_node(name.0)).expect("name");
+        let switch = node_of(&tree, control_node(switch.0)).expect("switch");
+        assert_eq!(title.role(), Role::Heading);
+        assert_eq!(title.level(), Some(2));
+        assert_eq!(title.label(), Some(text::settings_nav_general()));
+        assert_eq!(name.role(), Role::Label);
+        assert_eq!(name.value(), Some(text::settings_couch_label()));
+        assert_eq!(switch.description(), Some(text::settings_couch_hint()));
     }
 }

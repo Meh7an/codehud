@@ -1,0 +1,15 @@
+[package]
+name = "codehud-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+codehud-core = { version = "0.1.0", path = "../core" }
+codehud-kit = { version = "0.1.0", path = "../kit" }
+codehud-render = { version = "0.1.0", path = "../render" }
+
+[dev-dependencies]
+png = "0.18.1"
