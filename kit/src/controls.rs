@@ -2,6 +2,9 @@
 
 mod banner;
 mod button;
+mod check;
+mod copy;
+mod game;
 mod preview;
 mod remap;
 mod segmented;
@@ -10,6 +13,7 @@ mod sidebar_item;
 mod slider;
 mod steps;
 mod switch;
+mod tile;
 
 use codehud_core::theme::{IconWeight, TypeStyle};
 use codehud_render::{
@@ -18,6 +22,9 @@ use codehud_render::{
 
 pub use banner::StatusBanner;
 pub use button::{Button, ButtonKind};
+pub use check::StepCheck;
+pub use copy::CopyField;
+pub use game::{GameChip, GameIcon, GameIconView, GameRow, GameState};
 pub use preview::{ChangePreview, DiffKind, DiffLine};
 pub use remap::{BindingPart, Captured, RemapField};
 pub use segmented::Segmented;
@@ -26,6 +33,7 @@ pub use sidebar_item::SidebarItem;
 pub use slider::{Format, Slider};
 pub use steps::SetupSteps;
 pub use switch::Switch;
+pub use tile::DesignTile;
 
 use crate::{control::outline, look::Look, state::Visual};
 

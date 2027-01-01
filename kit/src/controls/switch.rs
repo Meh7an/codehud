@@ -17,6 +17,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Switch {
     label: String,
+    shows_label: bool,
     on: bool,
     status: Status,
     note: Option<String>,
@@ -30,11 +31,22 @@ impl Switch {
     pub fn new(label: impl Into<String>, on: bool) -> Self {
         Self {
             label: label.into(),
+            shows_label: true,
             on,
             status: Status::Ready,
             note: None,
             rect: Rect::default(),
             label_size: Size::default(),
+        }
+    }
+
+    /// A switch whose label is read but not shown, where what is around it names it: a game
+    /// row's switch, named "Show CodeHUD inside {game}".
+    #[must_use]
+    pub fn unlabeled(name: impl Into<String>, on: bool) -> Self {
+        Self {
+            shows_label: false,
+            ..Self::new(name, on)
         }
     }
 
@@ -69,6 +81,9 @@ impl Switch {
 impl Control for Switch {
     fn measure(&self, look: &Look, text: &mut dyn MeasureText) -> Size {
         let tokens = look.tokens;
+        if !self.shows_label {
+            return Size::new(tokens.size.switch.width, tokens.icon.size.lg);
+        }
         let label = measure_line(text, &self.label, tokens.type_.caption.md);
         let check = if self.status == Status::Done {
             tokens.space.inline.sm + tokens.icon.size.sm
@@ -163,6 +178,9 @@ impl Control for Switch {
             );
             cursor_outline(scene, track, radius, visual, look);
         });
+        if !self.shows_label {
+            return;
+        }
         let label_left = track.x + track.width + tokens.space.inline.sm;
         scene.push(line(
             &self.label,

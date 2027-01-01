@@ -10,16 +10,17 @@ use std::time::{Duration, Instant};
 
 use codehud_core::{
     ControllerFamily, DeviceId, InputEvent, Key, KeyInput, Modifiers, PadButton,
-    theme::{DesignId, Theme, Tokens, text, tokens},
+    theme::{DESIGNS, DesignId, Theme, Tokens, text, tokens},
 };
 use codehud_kit::{
-    BindingPart, Button, ButtonKind, ChangePreview, Control, Device, DiffLine, Id, Kit, Look,
-    PointerEvent, RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, Status,
-    StatusBanner, Switch,
+    BindingPart, Button, ButtonKind, ChangePreview, Control, CopyField, DesignTile, Device,
+    DiffLine, GameChip, GameIcon, GameIconView, GameRow, GameState, Id, Kit, Look, PointerEvent,
+    RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, Status, StatusBanner,
+    StepCheck, Switch,
 };
 use codehud_render::{
-    Align, Color, Fill, Frame, Gpu, Icon, Motion, OffscreenTarget, Outline, Point, Rect, Renderer,
-    Scene, Shape, Size, TextBlock, TextOptions,
+    Align, BoxShadow, Color, Fill, Frame, Gpu, Icon, Layer, MeasureText, Motion, OffscreenTarget,
+    Outline, Point, Rect, Renderer, Scene, Shape, Size, TextBlock, TextOptions, Transform,
 };
 use support::check;
 
@@ -95,8 +96,16 @@ impl Sheet {
 
     /// Draws the cell's windows and moves to the next cell.
     fn finish(&mut self, kits: &[&Kit]) {
+        self.finish_over(kits, Vec::new());
+    }
+
+    /// Draws the cell's windows, then `over` on top of them, and moves to the next cell.
+    fn finish_over(&mut self, kits: &[&Kit], over: Vec<TextBlock>) {
         for kit in kits {
             kit.paint(&mut self.content, self.start + AFTER);
+        }
+        for block in over {
+            self.content.push(block);
         }
         self.count += 1;
     }
@@ -757,6 +766,470 @@ fn previews(theme: Theme, name: &str) {
     sheet.place(&mut kit, id, origin);
     sheet.finish(&[&kit]);
     sheet.draw(name);
+}
+
+/// The default design's name: Jelly orbit.
+fn jelly_orbit() -> &'static str {
+    DESIGNS
+        .iter()
+        .find(|design| design.is_default)
+        .map(|design| design.name)
+        .expect("a default design")
+}
+
+/// A sample preview from the sheet's Jelly orbit tile: the hub, its bridge and three drops,
+/// placed as the sheet places them from the preview's bottom-right corner.
+fn jelly_preview(tokens: &Tokens) -> Scene {
+    let colors = &tokens.color;
+    let size = DesignTile::preview_size(tokens);
+    let from_corner = |right: f32, bottom: f32, width: f32, height: f32| {
+        Rect::new(
+            size.width - right - width,
+            size.height - bottom - height,
+            width,
+            height,
+        )
+    };
+    let mut scene = Scene::new();
+    let bridge = from_corner(22.0, 22.0, 30.0, tokens.dimension._6);
+    let mut turned = Scene::new();
+    turned.push(
+        Shape::new(bridge, Outline::Rounded { radius: 999.0 })
+            .fill(Fill::Solid(Color::token(colors.neutral._600))),
+    );
+    scene.push(Layer {
+        bounds: bridge.grow(bridge.width),
+        scene: turned,
+        transform: Transform {
+            rotation: -135.0_f32.to_radians(),
+            origin: Point::new(bridge.x + bridge.width, bridge.center().y),
+            ..Transform::IDENTITY
+        },
+        opacity: 1.0,
+        raster_scale: 1.0,
+    });
+    let hub = tokens.icon.size.lg;
+    scene.push(
+        Shape::new(from_corner(8.0, 8.0, hub, hub), Outline::Circle)
+            .fill(Fill::Solid(Color::token(colors.neutral._700)))
+            .shadow(BoxShadow::rim(
+                Color::token(colors.neutral._950),
+                tokens.dimension._2,
+            )),
+    );
+    let drop = tokens.space.inset.sm;
+    let drops = [
+        (44.0, 40.0, colors.status.needs.mark),
+        (58.0, 12.0, colors.neutral._150),
+        (14.0, 54.0, colors.status.done.mark),
+    ];
+    for (right, bottom, color) in drops {
+        scene.push(
+            Shape::new(from_corner(right, bottom, drop, drop), Outline::Circle)
+                .fill(Fill::Solid(Color::token(color))),
+        );
+    }
+    scene
+}
+
+fn jelly_tile(tokens: &Tokens) -> DesignTile {
+    let mut tile = DesignTile::new(jelly_orbit());
+    tile.set_preview(jelly_preview(tokens));
+    tile
+}
+
+fn tiles(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(182.0, 200.0));
+    let start = sheet.start;
+    for input in INPUTS {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(jelly_tile(sheet.tokens));
+        let rect = sheet.place(&mut kit, id, origin);
+        apply(&mut kit, id, 0, rect, input, start);
+        sheet.finish(&[&kit]);
+    }
+    let outcomes = [
+        (Status::Working, None),
+        (
+            Status::Error,
+            Some(text::settings_design_preview_failed().to_owned()),
+        ),
+        (
+            Status::Done,
+            Some(text::settings_design_in_use().to_owned()),
+        ),
+    ];
+    for (status, note) in outcomes {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let mut tile = jelly_tile(sheet.tokens);
+        tile.set_note(note);
+        let id = kit.add(tile);
+        kit.set_status(id, status, start);
+        sheet.place(&mut kit, id, origin);
+        sheet.finish(&[&kit]);
+    }
+    sheet.draw(name);
+}
+
+/// A line of caption text at `at`, wrapped to `width`, in `color`.
+fn caption(sheet: &Sheet, value: &str, color: Color, at: Point, width: f32) -> TextBlock {
+    TextBlock {
+        text: value.to_owned(),
+        style: sheet.tokens.type_.caption.md,
+        color,
+        origin: at,
+        width: Some(width),
+        align: Align::Start,
+    }
+}
+
+/// What fills a game row's open panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    None,
+    Step(Status),
+    Settings,
+}
+
+/// One game row in its own window: `input` on the row, its switch in the room it leaves, and
+/// the panel's contents laid out inside it.
+fn game_cell(sheet: &mut Sheet, row: GameRow, status: Status, input: Input, panel: Panel) {
+    let start = sheet.start;
+    let tokens = sheet.tokens;
+    let look = Look::new(tokens, Motion::Full);
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let id = kit.add(row);
+    kit.set_status(id, status, start);
+    let with_switch = status != Status::Disabled;
+    let switch = with_switch.then(|| {
+        let switch = kit.add(Switch::unlabeled(
+            text::settings_games_show_inside("Hades"),
+            true,
+        ));
+        let size = kit.measure(switch, &mut sheet.renderer);
+        kit.control_mut::<GameRow>(id)
+            .expect("a row")
+            .set_action(Some(size));
+        switch
+    });
+    let fg = Color::token(tokens.color.fg.default);
+    let muted = Color::token(tokens.color.fg.muted);
+    let gap = tokens.space.stack.xs;
+    let line = caption_size(sheet, "Hades").height;
+    let row_height = tokens.size.control.default;
+    let mut lines: Vec<(String, Color, f32, Column)> = Vec::new();
+    let mut placed: Vec<(Id, f32, Column)> = Vec::new();
+    let mut height = 0.0;
+    match panel {
+        Panel::None => {}
+        Panel::Step(Status::Working) => {
+            let lead = text::games_step_launch_option("Hades");
+            lines.push((lead, fg, height, Column::Full));
+            height += line + gap;
+            let copy = kit.add(CopyField::new("codehud-launch %command%").on_panel());
+            placed.push((copy, height, Column::Full));
+            height += kit.measure(copy, &mut sheet.renderer).height + gap;
+            lines.push((text::games_step_where("Hades"), muted, height, Column::Full));
+            height += line + gap;
+            let check = kit.add(StepCheck::new(text::games_check_waiting("Hades")));
+            placed.push((check, height, Column::Full));
+            height += kit.measure(check, &mut sheet.renderer).height;
+        }
+        Panel::Step(_) => {
+            let check = kit.add(StepCheck::new(text::games_check_failed("Hades")));
+            kit.set_status(check, Status::Error, start);
+            placed.push((check, 0.0, Column::Full));
+            height += 2.0 * line;
+        }
+        Panel::Settings => {
+            let step = row_height + tokens.space.gap.xs;
+            let corner = kit.add(corner_select(0));
+            let label = text::settings_games_corner().to_owned();
+            lines.push((label, fg, height, Column::Label));
+            placed.push((corner, height, Column::Value));
+            height += step;
+            let opener = format!("{} R3", text::settings_controls_hold());
+            let defaults = [
+                (text::settings_games_size(), size_value(100)),
+                (text::settings_games_opener(), opener),
+            ];
+            for (label, value) in defaults {
+                lines.push((label.to_owned(), fg, height, Column::Label));
+                let default = text::settings_games_default(&value);
+                lines.push((default, muted, height, Column::Value));
+                height += step;
+            }
+            let quiet = kit.add(Switch::unlabeled(text::settings_games_quiet(), false));
+            let label = text::settings_games_quiet().to_owned();
+            lines.push((label, fg, height, Column::Label));
+            placed.push((quiet, height, Column::Value));
+            height += step;
+            let label = text::settings_games_backup_kind().to_owned();
+            lines.push((label, fg, height, Column::Label));
+            let backup = text::settings_games_default(text::games_backup_kind_auto());
+            lines.push((backup, muted, height, Column::Value));
+            height += step;
+            let reset = kit.add(
+                Button::new(text::settings_games_use_defaults(), ButtonKind::Secondary).on_banner(),
+            );
+            placed.push((reset, height, Column::Label));
+            height += row_height;
+        }
+    }
+    if panel != Panel::None {
+        kit.control_mut::<GameRow>(id)
+            .expect("a row")
+            .set_panel(Some(height + 2.0 * tokens.space.inset.sm));
+    }
+    sheet.place(&mut kit, id, origin);
+    if let Some(switch) = switch {
+        let slot = kit
+            .control::<GameRow>(id)
+            .expect("a row")
+            .action_rect()
+            .expect("room for the switch");
+        kit.place(switch, slot, &mut sheet.renderer);
+    }
+    let content = kit
+        .control::<GameRow>(id)
+        .expect("a row")
+        .panel_content(&look);
+    let mut over = Vec::new();
+    if let Some(content) = content {
+        let settings = panel == Panel::Settings;
+        let label_width = lines
+            .iter()
+            .filter(|(_, _, _, column)| *column == Column::Label)
+            .map(|(value, _, _, _)| caption_size(sheet, value).width)
+            .fold(0.0, f32::max);
+        let value_x = content.x + label_width + tokens.space.gap.md;
+        let x_of = |column: Column| {
+            if column == Column::Value {
+                value_x
+            } else {
+                content.x
+            }
+        };
+        let top_of = |top: f32, height: f32| {
+            if settings {
+                content.y + top + (row_height - height) / 2.0
+            } else {
+                content.y + top
+            }
+        };
+        for (value, color, top, column) in lines {
+            let x = x_of(column);
+            let at = Point::new(x, top_of(top, line));
+            over.push(caption(
+                sheet,
+                &value,
+                color,
+                at,
+                content.x + content.width - x,
+            ));
+        }
+        for (control, top, column) in placed {
+            let size = kit.measure(control, &mut sheet.renderer);
+            let width = if settings { size.width } else { content.width };
+            kit.place(
+                control,
+                Rect::new(x_of(column), top_of(top, size.height), width, size.height),
+                &mut sheet.renderer,
+            );
+        }
+    }
+    let row_rect = kit.control::<GameRow>(id).expect("a row").parts()[0];
+    apply(&mut kit, id, 0, row_rect, input, start);
+    sheet.finish_over(&[&kit], over);
+}
+
+/// Where a line or a control goes in an open panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    /// The panel's whole width, a step's lines.
+    Full,
+    /// The settings' label column.
+    Label,
+    /// The settings' value column.
+    Value,
+}
+
+/// The size `value` takes as one caption line.
+fn caption_size(sheet: &mut Sheet, value: &str) -> Size {
+    sheet.renderer.measure_text(
+        &TextBlock {
+            text: value.to_owned(),
+            style: sheet.tokens.type_.caption.md,
+            color: Color::TRANSPARENT,
+            origin: Point::default(),
+            width: None,
+            align: Align::Start,
+        },
+        1.0,
+    )
+}
+
+fn hades(detail: String, state: GameState) -> GameRow {
+    GameRow::new("Hades", detail, GameIcon::Sample, state)
+}
+
+fn game_rows(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(432.0, 330.0));
+    let in_front = || text::settings_games_in_front("Steam");
+    for input in INPUTS {
+        let row = hades(in_front(), GameState::Inside);
+        game_cell(&mut sheet, row, Status::Ready, input, Panel::None);
+    }
+    let moonlight = GameRow::new(
+        "Moonlight",
+        text::games_reason_hardened(),
+        GameIcon::Controller,
+        GameState::CantDraw,
+    );
+    game_cell(
+        &mut sheet,
+        moonlight,
+        Status::Disabled,
+        Input::Rest,
+        Panel::None,
+    );
+    for step in [Status::Working, Status::Error] {
+        let row = hades("Steam".to_owned(), GameState::NeedsStep);
+        game_cell(
+            &mut sheet,
+            row,
+            Status::Ready,
+            Input::Rest,
+            Panel::Step(step),
+        );
+    }
+    let row = hades(in_front(), GameState::Inside);
+    game_cell(&mut sheet, row, Status::Ready, Input::Rest, Panel::Settings);
+    sheet.draw(name);
+}
+
+/// The chips in a row that wraps, the two game icons, and the step check working, failed and
+/// done.
+fn game_parts(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(400.0, 96.0));
+    let start = sheet.start;
+    let tokens = sheet.tokens;
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let mut at = origin;
+    let room = sheet.cell.width - 2.0 * PAD;
+    for state in [
+        GameState::Inside,
+        GameState::Backup,
+        GameState::AntiCheat,
+        GameState::CantDraw,
+        GameState::NeedsStep,
+    ] {
+        let id = kit.add(GameChip::new(state));
+        let size = kit.measure(id, &mut sheet.renderer);
+        if at.x + size.width > origin.x + room {
+            at = Point::new(origin.x, at.y + size.height + tokens.space.gap.xs);
+        }
+        kit.place(
+            id,
+            Rect::new(at.x, at.y, size.width, size.height),
+            &mut sheet.renderer,
+        );
+        at.x += size.width + tokens.space.gap.xs;
+    }
+    sheet.finish(&[&kit]);
+    let mut kit = sheet.kit();
+    let origin = sheet.origin();
+    let mut x = origin.x;
+    for icon in [GameIcon::Sample, GameIcon::Controller] {
+        let id = kit.add(GameIconView::new(icon));
+        let size = kit.measure(id, &mut sheet.renderer);
+        kit.place(
+            id,
+            Rect::new(x, origin.y, size.width, size.height),
+            &mut sheet.renderer,
+        );
+        x += size.width + tokens.space.inline.xs;
+    }
+    sheet.finish(&[&kit]);
+    let checks = [
+        (Status::Working, text::games_check_waiting("Hades")),
+        (Status::Error, text::games_check_failed("Hades")),
+        (Status::Done, text::games_check_done("Hades")),
+    ];
+    for (status, message) in checks {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(StepCheck::new(message));
+        kit.set_status(id, status, start);
+        let size = kit.measure(id, &mut sheet.renderer);
+        kit.place(
+            id,
+            Rect::new(origin.x, origin.y, room, size.height),
+            &mut sheet.renderer,
+        );
+        sheet.finish(&[&kit]);
+    }
+    sheet.draw(name);
+}
+
+fn copy_fields(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(360.0, 88.0));
+    let start = sheet.start;
+    for input in INPUTS {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let id = kit.add(CopyField::new("codehud-launch %command%"));
+        sheet.place(&mut kit, id, origin);
+        let button = kit.control::<CopyField>(id).expect("a copy field").parts()[0];
+        apply(&mut kit, id, 0, button, input, start);
+        sheet.finish(&[&kit]);
+    }
+    let outcomes = [
+        (
+            Status::Error,
+            Some(text::games_step_copy_failed().to_owned()),
+        ),
+        (Status::Done, None),
+    ];
+    for (status, note) in outcomes {
+        let mut kit = sheet.kit();
+        let origin = sheet.origin();
+        let mut field = CopyField::new("codehud-launch %command%");
+        field.set_note(note);
+        let id = kit.add(field);
+        kit.set_status(id, status, start);
+        sheet.place(&mut kit, id, origin);
+        sheet.finish(&[&kit]);
+    }
+    sheet.draw(name);
+}
+
+#[test]
+fn test_golden_tiles() {
+    tiles(Theme::Light, "tile-light");
+    tiles(Theme::Dark, "tile-dark");
+}
+
+#[test]
+fn test_golden_game_rows() {
+    game_rows(Theme::Light, "game-row-light");
+    game_rows(Theme::Dark, "game-row-dark");
+}
+
+#[test]
+fn test_golden_game_parts() {
+    game_parts(Theme::Light, "game-parts-light");
+    game_parts(Theme::Dark, "game-parts-dark");
+}
+
+#[test]
+fn test_golden_copy_fields() {
+    copy_fields(Theme::Light, "copy-light");
+    copy_fields(Theme::Dark, "copy-dark");
 }
 
 #[test]

@@ -29,7 +29,7 @@ pub use jelly::{Blob, Jelly, JellyStyle, JellyTone};
 pub use recipe::{Plate, PlateRecipe};
 pub use renderer::{Frame, Renderer};
 pub use scene::{Item, Layer, Point, Rect, Scene, Size, Transform};
-pub use shape::{BoxShadow, Fill, Gloss, Outline, Shape, Stops};
+pub use shape::{BoxShadow, Dash, Fill, Gloss, Outline, Shape, Stops};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use shared_target::SharedTarget;
 pub use spring::{Curve, Motion, Transition};

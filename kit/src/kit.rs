@@ -550,7 +550,7 @@ impl Kit {
         for _ in 0..count {
             index = (index + by).rem_euclid(count as isize);
             let control = &self.entries[index as usize].control;
-            if !aim_only || control.takes_aim() {
+            if control.takes_focus() && (!aim_only || control.takes_aim()) {
                 self.cursor = Some(Spot {
                     index: index as usize,
                     part: control.entry_part(),
@@ -620,8 +620,11 @@ impl Kit {
     /// earlier ones.
     fn hit(&self, point: Point) -> Option<Spot> {
         let part_at = |index: usize| {
-            self.entries[index]
-                .control
+            let control = &self.entries[index].control;
+            if !control.takes_focus() {
+                return None;
+            }
+            control
                 .parts()
                 .iter()
                 .position(|rect| contains(*rect, point))
@@ -713,8 +716,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        BindingPart, Button, ButtonKind, Captured, ChangePreview, DiffLine, RemapField, Segmented,
-        Select, SetupSteps, SidebarItem, Slider, StatusBanner, Switch,
+        BindingPart, Button, ButtonKind, Captured, ChangePreview, CopyField, DesignTile, DiffLine,
+        GameChip, GameIcon, GameRow, GameState, RemapField, Segmented, Select, SetupSteps,
+        SidebarItem, Slider, StatusBanner, StepCheck, Switch,
     };
 
     struct Window {
@@ -1370,5 +1374,189 @@ mod tests {
         assert_eq!(connect.label(), Some(text::setup_step_connect()));
         assert_eq!(connect.aria_current(), Some(AriaCurrent::Step));
         assert!(connect.is_busy());
+    }
+
+    struct Games {
+        kit: Kit,
+        measure: TextMeasure,
+        tile: Id,
+        chip: Id,
+        row: Id,
+        switch: Id,
+        copy: Id,
+        check: Id,
+    }
+
+    /// A design tile, a chip, a game row with its switch, a copy field and a step check, in that
+    /// focus order, the switch placed in the room the row leaves.
+    fn games() -> Games {
+        let tokens = tokens(Theme::Light, DesignId::DEFAULT);
+        let mut measure =
+            TextMeasure::new(tokens, &TextOptions::for_tokens(tokens, "en-US", false));
+        let mut kit = Kit::new(Look::new(tokens, Motion::Full));
+        let tile = kit.add(DesignTile::new("Hive"));
+        let chip = kit.add(GameChip::new(GameState::Backup));
+        let row = kit.add(GameRow::new(
+            "Hades",
+            text::settings_games_in_front("Steam"),
+            GameIcon::Sample,
+            GameState::Inside,
+        ));
+        let switch = kit.add(Switch::unlabeled(
+            text::settings_games_show_inside("Hades"),
+            true,
+        ));
+        let copy = kit.add(CopyField::new("codehud-launch %command%"));
+        let check = kit.add(StepCheck::new(text::games_check_waiting("Hades")));
+        let switch_size = kit.measure(switch, &mut measure);
+        kit.control_mut::<GameRow>(row)
+            .expect("a row")
+            .set_action(Some(switch_size));
+        let mut top = 0.0;
+        for id in [tile, chip, row, copy, check] {
+            let size = kit.measure(id, &mut measure);
+            kit.place(
+                id,
+                Rect::new(0.0, top, size.width, size.height),
+                &mut measure,
+            );
+            top += size.height + 16.0;
+        }
+        let slot = kit
+            .control::<GameRow>(row)
+            .expect("a row")
+            .action_rect()
+            .expect("room for the switch");
+        kit.place(switch, slot, &mut measure);
+        Games {
+            kit,
+            measure,
+            tile,
+            chip,
+            row,
+            switch,
+            copy,
+            check,
+        }
+    }
+
+    #[test]
+    fn test_static_parts_take_neither_the_cursor_nor_the_pointer() {
+        let mut w = games();
+        let now = Instant::now();
+        let mut tabbed = Vec::new();
+
+        for _ in 0..5 {
+            w.kit.input(&key(Key::Tab, true), now);
+            tabbed.push(w.kit.cursor().map(|(id, _)| id));
+        }
+        let on_chip = center(&w.kit, w.chip);
+        w.kit.pointer(PointerEvent::Moved(on_chip), now);
+        let hovered = w.kit.visual(w.chip, 0).pointer_over;
+        let clicked = w.kit.pointer(PointerEvent::Down(on_chip), now);
+
+        assert_eq!(tabbed, [w.tile, w.row, w.switch, w.copy, w.tile].map(Some));
+        assert!(!hovered);
+        assert!(clicked.is_empty());
+        assert_eq!(w.kit.state(w.check), State::Working);
+    }
+
+    #[test]
+    fn test_a_game_row_asks_to_open_and_holds_its_switch_and_panel() {
+        let mut w = games();
+        let now = Instant::now();
+        let look = *w.kit.look();
+        let closed = w.kit.measure(w.row, &mut w.measure);
+        let row = w.kit.entries[w.row.0].control.rect();
+        let switch = w.kit.entries[w.switch.0].control.rect();
+
+        w.kit.focus(w.row, Device::Keyboard, now);
+        let asked = press(&mut w.kit, Key::Enter, now);
+        w.kit
+            .control_mut::<GameRow>(w.row)
+            .expect("a row")
+            .set_panel(Some(80.0));
+        let open = w.kit.measure(w.row, &mut w.measure);
+        w.kit.place(
+            w.row,
+            Rect::new(row.x, row.y, open.width, open.height),
+            &mut w.measure,
+        );
+        let content = w
+            .kit
+            .control::<GameRow>(w.row)
+            .expect("a row")
+            .panel_content(&look)
+            .expect("an open panel");
+
+        assert_eq!(asked, vec![Event::Activated(w.row)]);
+        assert!(
+            (switch.x + switch.width - (row.x + row.width - look.tokens.space.inset.sm)).abs()
+                < 0.01
+        );
+        assert!((open.height - closed.height - look.tokens.space.stack.xs - 80.0).abs() < 0.01);
+        assert!(content.y > row.y + closed.height);
+        assert!((content.height - (80.0 - 2.0 * look.tokens.space.inset.sm)).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_the_copy_field_acts_on_its_button_and_reads_copied_when_done() {
+        let mut w = games();
+        let now = Instant::now();
+        let button = w.kit.entries[w.copy.0].control.parts()[0];
+
+        w.kit.pointer(PointerEvent::Down(button.center()), now);
+        let clicked = w.kit.pointer(PointerEvent::Up(button.center()), now);
+        w.kit.set_status(w.copy, Status::Done, now);
+        let tree = w.kit.accessibility(1.0);
+        let copy = tree
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == control_node(w.copy.0))
+            .map(|(_, node)| node.clone())
+            .expect("the copy field");
+
+        assert_eq!(clicked, vec![Event::Activated(w.copy)]);
+        assert_eq!(copy.role(), Role::Button);
+        assert_eq!(copy.label(), Some(text::games_step_copied()));
+        assert_eq!(copy.value(), Some("codehud-launch %command%"));
+    }
+
+    #[test]
+    fn test_accessibility_names_the_game_parts() {
+        let mut w = games();
+        let now = Instant::now();
+        w.kit.set_status(w.tile, Status::Done, now);
+        w.kit
+            .control_mut::<GameRow>(w.row)
+            .expect("a row")
+            .set_panel(Some(80.0));
+
+        let tree = w.kit.accessibility(1.0);
+        let node = |id: Id| {
+            tree.nodes
+                .iter()
+                .find(|(node_id, _)| *node_id == control_node(id.0))
+                .map(|(_, node)| node.clone())
+                .expect("the node")
+        };
+        let tile = node(w.tile);
+        let chip = node(w.chip);
+        let row = node(w.row);
+        let switch = node(w.switch);
+        let check = node(w.check);
+
+        assert!(tile.is_selected().unwrap_or(false));
+        assert_eq!(chip.role(), Role::Label);
+        assert_eq!(chip.value(), Some(text::games_state_backup()));
+        assert_eq!(row.label(), Some("Hades"));
+        assert_eq!(row.value(), Some(text::games_state_inside()));
+        assert_eq!(row.is_expanded(), Some(true));
+        assert_eq!(
+            switch.label(),
+            Some(text::settings_games_show_inside("Hades").as_str())
+        );
+        assert_eq!(check.role(), Role::Status);
+        assert!(check.is_busy());
     }
 }

@@ -14,8 +14,9 @@ mod state;
 
 pub use control::{Control, Nudge, Outcome, Paint};
 pub use controls::{
-    BindingPart, Button, ButtonKind, Captured, ChangePreview, DiffKind, DiffLine, Format,
-    RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, StatusBanner, Switch,
+    BindingPart, Button, ButtonKind, Captured, ChangePreview, CopyField, DesignTile, DiffKind,
+    DiffLine, Format, GameChip, GameIcon, GameIconView, GameRow, GameState, RemapField, Segmented,
+    Select, SetupSteps, SidebarItem, Slider, StatusBanner, StepCheck, Switch,
 };
 pub use input::{Device, Direction, PointerEvent};
 pub use kit::{Event, Id, Kit};

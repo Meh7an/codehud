@@ -71,6 +71,19 @@ pub struct BoxShadow {
     pub spread: f32,
     /// Whether the shadow is cast inside the shape.
     pub inset: bool,
+    /// Dashes along the outline, for an inset ring with no blur (`border.dash`, D100).
+    pub dash: Option<Dash>,
+}
+
+/// A dashed outline: dashes `length` long with gaps near `gap`, in logical px. The gaps are
+/// fitted so each quarter of the outline holds a whole number of dashes, one centered on the
+/// middle of each side, as a browser fits `dashed` to a box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dash {
+    /// The dash length.
+    pub length: f32,
+    /// The gap the fitting starts from.
+    pub gap: f32,
 }
 
 impl BoxShadow {
@@ -83,6 +96,7 @@ impl BoxShadow {
             blur: layer.blur,
             spread: layer.spread,
             inset: layer.inset,
+            dash: None,
         }
     }
 
@@ -95,6 +109,7 @@ impl BoxShadow {
             blur: 0.0,
             spread: width,
             inset: false,
+            dash: None,
         }
     }
 
@@ -107,6 +122,17 @@ impl BoxShadow {
             blur: 0.0,
             spread: width,
             inset: true,
+            dash: None,
+        }
+    }
+
+    /// A dashed band `width` logical px wide inside the shape's edge, as CSS `outline: dashed`
+    /// with an offset of minus its width draws it.
+    #[must_use]
+    pub fn dashed_ring(color: Color, width: f32, dash: Dash) -> Self {
+        Self {
+            dash: Some(dash),
+            ..Self::ring(color, width)
         }
     }
 }
@@ -265,11 +291,18 @@ pub(crate) fn instances(shape: &Shape, space: Space, out: &mut Vec<Instance>) {
         } else {
             rect.grow(1.0)
         };
+        let dash = shadow
+            .dash
+            .filter(|_| mode == MODE_INSET)
+            .map_or([0.0; 4], |dash| {
+                [dash.length * scale, dash.gap * scale, 0.0, 0.0]
+            });
         Instance {
             quad: quad.array(),
             shape: [kind, size, spread, sigma],
             params: [mode, shape.opacity, offset.x, offset.y],
             color0: shadow.color.array(),
+            gradient: dash,
             ..base
         }
     };
@@ -456,6 +489,7 @@ mod tests {
             blur: 36.0,
             spread: 0.0,
             inset: false,
+            dash: None,
         });
         let mut out = Vec::new();
 
@@ -470,5 +504,30 @@ mod tests {
 
         let [_, y, _, height] = out[0].quad;
         assert!(y + height >= 10.0 + 50.0 + 16.0 + 54.0);
+    }
+
+    #[test]
+    fn test_a_dashed_ring_carries_its_dashes_in_physical_px() {
+        let dash = Dash {
+            length: 3.0,
+            gap: 2.0,
+        };
+        let shape = plate().shadow(BoxShadow::dashed_ring(Color::WHITE, 1.0, dash));
+        let mut out = Vec::new();
+
+        instances(
+            &shape,
+            Space {
+                scale: 2.0,
+                offset: Point::default(),
+            },
+            &mut out,
+        );
+
+        let ring = out
+            .iter()
+            .find(|instance| instance.params[0] == MODE_INSET)
+            .expect("the ring's quad");
+        assert_eq!(ring.gradient, [6.0, 4.0, 0.0, 0.0]);
     }
 }

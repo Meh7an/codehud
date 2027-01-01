@@ -5,8 +5,8 @@
 mod support;
 
 use codehud_render::{
-    Align, Blob, BoxShadow, Color, Fill, Frame, GameCompositor, Gloss, Gpu, Icon, IconRun, Jelly,
-    JellyStyle, JellyTone, Layer, OffscreenTarget, Outline, Plate, PlateRecipe, Point, Rect,
+    Align, Blob, BoxShadow, Color, Dash, Fill, Frame, GameCompositor, Gloss, Gpu, Icon, IconRun,
+    Jelly, JellyStyle, JellyTone, Layer, OffscreenTarget, Outline, Plate, PlateRecipe, Point, Rect,
     Renderer, Scene, Shape, TextBlock, TextOptions, Transform,
 };
 use codehud_theme::{DESIGNS, Design, DesignId, IconWeight, Theme, Tokens, TypeStyle, tokens};
@@ -387,6 +387,40 @@ fn test_golden_turn() {
         });
     }
     draw("turn", 224.0, 96.0, &scene);
+}
+
+#[test]
+fn test_golden_dash() {
+    let tokens = hud();
+    let ink = Color::token(tokens.hud.plate.text);
+    let dash = Dash {
+        length: tokens.border.dash.length,
+        gap: tokens.border.dash.gap,
+    };
+    let shapes = [
+        (
+            Rect::new(16.0, 16.0, 120.0, 24.0),
+            Outline::Rounded { radius: 999.0 },
+        ),
+        (
+            Rect::new(152.0, 16.0, 96.0, 48.0),
+            Outline::Rounded { radius: 8.0 },
+        ),
+        (Rect::new(264.0, 16.0, 48.0, 48.0), Outline::Circle),
+        (
+            Rect::new(16.0, 56.0, 40.0, 8.0),
+            Outline::Rounded { radius: 0.0 },
+        ),
+    ];
+    let mut scene = Scene::new();
+    for (rect, outline) in shapes {
+        scene.push(Shape::new(rect, outline).shadow(BoxShadow::dashed_ring(
+            ink,
+            tokens.border.width.thin,
+            dash,
+        )));
+    }
+    draw("dash", 328.0, 80.0, &scene);
 }
 
 /// Physical px for `length` logical px.

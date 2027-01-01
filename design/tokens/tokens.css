@@ -323,6 +323,8 @@
   --border-width-thin: 1px;
   --border-width-focus: 2px;
   --border-width-rim: 2px;
+  --border-dash-length: 3px;
+  --border-dash-gap: 2px;
 
   /* icon */
   --icon-size-sm: 16px;

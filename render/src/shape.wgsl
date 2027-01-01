@@ -24,7 +24,8 @@ struct Instance {
     @location(5) color1: vec4<f32>,
     // Gradient shade.
     @location(6) color2: vec4<f32>,
-    // Radial: center xy (shares), mid stop. Gloss: x center y (share), y fade.
+    // Radial: center xy (shares), mid stop. Gloss: x center y (share), y fade. Inset ring:
+    // dash length and gap, zero for a solid ring.
     @location(7) gradient: vec4<f32>,
     // Gloss box as shares of the shape's box.
     @location(8) gloss: vec4<f32>,
@@ -153,6 +154,37 @@ fn blurred(p: vec2<f32>, half: vec2<f32>, kind: f32, size: f32, spread: f32, sig
     return blurred_box(p, grown, sigma, max(corner + spread, 0.0));
 }
 
+// How much of a dash covers p on the outline: dashes `len` long with gaps near `gap`, fitted so
+// each quarter of the outline holds whole dashes, one centered on the middle of each side.
+fn dashes(p: vec2<f32>, half: vec2<f32>, kind: f32, size: f32, len: f32, gap: f32) -> f32 {
+    var r = 0.0;
+    if kind == KIND_CIRCLE {
+        r = min(half.x, half.y);
+    } else if kind != KIND_CHAMFERED {
+        r = clamp(size, 0.0, min(half.x, half.y));
+    }
+    let straight = half - vec2<f32>(r);
+    let a = abs(p);
+    let arc = r * PI * 0.5;
+    var along = 0.0;
+    if a.x <= straight.x {
+        along = a.x;
+    } else if a.y <= straight.y {
+        along = straight.x + arc + (straight.y - a.y);
+    } else {
+        let d = a - straight;
+        along = straight.x + r * atan2(d.x, d.y);
+    }
+    let quarter = straight.x + arc + straight.y;
+    let period = quarter / max(round(quarter / (len + gap)), 1.0);
+    let at = fract(along / period + len / (2.0 * period)) * period;
+    var depth = -min(at - len, period - at);
+    if at < len {
+        depth = min(at, len - at);
+    }
+    return clamp(0.5 + depth, 0.0, 1.0);
+}
+
 fn radial(local: vec2<f32>, size: vec2<f32>, in: Varyings) -> vec4<f32> {
     let center = in.gradient.xy * size;
     let far = max(
@@ -210,6 +242,9 @@ fn fs_main(in: Varyings) -> @location(0) vec4<f32> {
     } else if mode == MODE_INSET {
         let lit = blurred(p - offset, half, kind, radius, -spread, sigma);
         color = in.color0 * (1.0 - lit) * inside;
+        if in.gradient.x > 0.0 {
+            color = color * dashes(p, half, kind, radius, in.gradient.x, in.gradient.y);
+        }
     } else if mode == MODE_GLOSS {
         color = gloss(local, size, in) * inside;
     }

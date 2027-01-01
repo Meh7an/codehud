@@ -63,6 +63,12 @@ pub trait Control: Any {
         true
     }
 
+    /// Whether the cursor or the pointer can reach it at all. Static parts (a game state chip,
+    /// a game icon, a step check) are drawn and read aloud but are no target.
+    fn takes_focus(&self) -> bool {
+        true
+    }
+
     /// Takes a key or controller move for itself while the cursor is on `part`: a slider's
     /// value, a scrolling box, an open list. `None` leaves it to the cursor.
     fn nudge(
