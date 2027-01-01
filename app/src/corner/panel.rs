@@ -43,6 +43,27 @@ define_class!(
 );
 
 define_class!(
+    // SAFETY: as `CornerPanel`: no instance variables and no Drop, so `Panel::adopt_for_typing`
+    // can move a live winit window into it.
+    #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "CodeHudTypingPanel"]
+    struct TypingPanel;
+
+    impl TypingPanel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main_window(&self) -> bool {
+            false
+        }
+    }
+);
+
+define_class!(
     // SAFETY: NSView has no subclassing requirements; this class adds no instance variables
     // and no Drop.
     #[unsafe(super(NSView, NSResponder, NSObject))]
@@ -61,7 +82,7 @@ define_class!(
 /// winit's window moved into a non-activating panel on every Space, with the view wgpu draws
 /// into above any glass.
 #[derive(Debug)]
-pub(super) struct Panel {
+pub(crate) struct Panel {
     panel: Retained<NSPanel>,
     content: Retained<NSView>,
     plate: Retained<NSView>,
@@ -82,6 +103,20 @@ impl Panel {
     /// Fails when the window is not an AppKit window, has no delegate, or the panel class
     /// needs more memory than winit's instance has.
     pub(super) fn adopt(window: &Window, mtm: MainThreadMarker) -> Result<Self> {
+        Self::adopt_as(window, CornerPanel::class(), mtm)
+    }
+
+    /// As [`Self::adopt`], into a panel that becomes key when clicked or told to, so a text
+    /// field in it takes typing and input methods while another app stays in front (the
+    /// composer, M4.3d).
+    ///
+    /// # Errors
+    /// As [`Self::adopt`].
+    pub(crate) fn adopt_for_typing(window: &Window, mtm: MainThreadMarker) -> Result<Self> {
+        Self::adopt_as(window, TypingPanel::class(), mtm)
+    }
+
+    fn adopt_as(window: &Window, to: &AnyClass, mtm: MainThreadMarker) -> Result<Self> {
         let content = content_view(window)?;
         let ns_window = content.window().context("the winit view has no window")?;
         // SAFETY: `delegate` is a plain NSWindow getter.
@@ -92,16 +127,17 @@ impl Panel {
         let _: () =
             unsafe { msg_send![&ns_window, removeObserver: &*delegate, forKeyPath: &*key_path] };
         let base = AnyObject::class(&ns_window);
-        let to = CornerPanel::class();
         ensure!(
             to.instance_size() <= base.instance_size(),
-            "CornerPanel instances need {} bytes, {} has {}",
+            "{} instances need {} bytes, {} has {}",
+            class_name(to),
             to.instance_size(),
             class_name(base),
             base.instance_size()
         );
-        // SAFETY: CornerPanel descends from NSWindow like winit's class, overrides only methods
-        // and fits in the existing instance (checked above); no observer is registered now.
+        // SAFETY: both panel classes descend from NSWindow like winit's class, override only
+        // methods and fit in the existing instance (checked above); no observer is registered
+        // now.
         let panel = unsafe {
             ffi::object_setClass(Retained::as_ptr(&ns_window).cast_mut().cast(), to);
             Retained::cast_unchecked::<NSPanel>(ns_window)
@@ -141,8 +177,13 @@ impl Panel {
     }
 
     /// Puts the panel on screen without activating CodeHUD.
-    pub(super) fn show(&self) {
+    pub(crate) fn show(&self) {
         self.panel.orderFrontRegardless();
+    }
+
+    /// Whether the panel takes the keyboard now.
+    pub(crate) fn is_key(&self) -> bool {
+        self.panel.isKeyWindow()
     }
 
     /// Takes the panel off screen; it is never closed.
@@ -165,7 +206,7 @@ impl Panel {
     /// AppKit sets it only when an NSPanel is created non-activating, which the class swap
     /// skips, and changing the style mask later leaves it alone; without it, every click on
     /// the panel activates CodeHUD (M0.4).
-    pub(super) fn prevent_activation(&self) -> bool {
+    pub(crate) fn prevent_activation(&self) -> bool {
         // SAFETY: `respondsToSelector:` is safe on any NSObject; the setter takes a BOOL and the
         // getter returns one, and each is sent only when the window answers it.
         unsafe {
@@ -194,12 +235,12 @@ impl Panel {
     }
 
     /// The plate view, retained, for the surface that draws into it.
-    pub(super) fn retained_plate(&self) -> Retained<NSView> {
+    pub(crate) fn retained_plate(&self) -> Retained<NSView> {
         self.plate.clone()
     }
 
     /// The panel's state, for the dev command's `info`.
-    pub(super) fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let frame = self.panel.frame();
         let screen = self.panel.screen().map_or_else(
             || "no screen".to_owned(),
@@ -288,7 +329,11 @@ fn add_plate_view(content: &NSView, mtm: MainThreadMarker) -> Retained<NSView> {
     Retained::into_super(view)
 }
 
-fn content_view(window: &Window) -> Result<Retained<NSView>> {
+/// winit's content view, retained.
+///
+/// # Errors
+/// Fails when the window is not an AppKit window.
+pub(crate) fn content_view(window: &Window) -> Result<Retained<NSView>> {
     let RawWindowHandle::AppKit(handle) = window.window_handle()?.as_raw() else {
         bail!("not an AppKit window");
     };

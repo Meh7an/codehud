@@ -5,7 +5,7 @@
 
 mod app;
 mod glass;
-mod panel;
+pub(crate) mod panel;
 pub(crate) mod plate;
 pub(crate) mod watch;
 pub(crate) mod window;

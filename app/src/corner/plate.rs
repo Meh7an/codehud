@@ -29,15 +29,14 @@ pub(crate) struct PlateView {
 }
 
 impl PlateView {
-    /// A renderer drawing into `view`, `size` pixels, with the faces of `look`'s theme and
-    /// `design`.
+    /// A renderer drawing into `view`, `size` pixels, with the faces of `theme` and `design`.
     ///
     /// # Errors
     /// Fails when no adapter, device, surface format or compositing alpha mode is available.
     pub(crate) fn new(
         view: Retained<NSView>,
         size: PhysicalSize<u32>,
-        look: &Look,
+        theme: Theme,
         design: DesignId,
     ) -> Result<Self> {
         let instance = Gpu::instance();
@@ -53,7 +52,7 @@ impl PlateView {
         let gpu = Gpu::for_surface(instance, &surface).context("opening the GPU")?;
         let target = WindowTarget::new(&gpu, surface, size.width, size.height)
             .context("configuring the surface")?;
-        let faces = (look.theme, design);
+        let faces = (theme, design);
         let renderer = renderer(&gpu, faces);
         Ok(Self {
             renderer,
@@ -74,21 +73,26 @@ impl PlateView {
         self.target.resize(&self.gpu, size.width, size.height);
     }
 
-    /// Draws `scene`, built for `look`'s theme and `design`, every size times `content_scale`
-    /// (the HUD size times the couch scale) and the display's `backing_scale`, and presents it.
+    /// The renderer, which lays text out as its next frame draws it.
+    pub(crate) fn text(&mut self) -> &mut Renderer {
+        &mut self.renderer
+    }
+
+    /// Draws `scene`, built for `theme` and `design`, every size times `content_scale` (the
+    /// HUD size times the couch scale) and the display's `backing_scale`, and presents it.
     ///
     /// # Errors
     /// Fails on a surface validation error or when the text cannot be drawn.
     pub(crate) fn draw(
         &mut self,
         scene: &Scene,
-        look: &Look,
+        theme: Theme,
         design: DesignId,
         content_scale: f64,
         backing_scale: f64,
     ) -> Result<FrameStatus> {
-        if self.faces != (look.theme, design) {
-            self.faces = (look.theme, design);
+        if self.faces != (theme, design) {
+            self.faces = (theme, design);
             self.renderer = renderer(&self.gpu, self.faces);
         }
         let frame = Frame {

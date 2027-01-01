@@ -2,9 +2,12 @@
 //! engine, the tray icon, the controller and the keyboard summon. `codehud claude [arguments]`
 //! runs Claude Code inside CodeHUD's relay, so the app can type free-text replies and send Esc;
 //! `codehud dev` is a console for answering chats before the HUD exists; `codehud corner` shows
-//! the corner window with a stand-in plate; `codehud login` turns starting at login on or off
-//! from inside an app bundle; `codehud --version` prints the version.
+//! the corner window with a stand-in plate; `codehud composer [window|panel]` shows the Other
+//! composer for typing, input method and screen reader checks; `codehud login` turns starting
+//! at login on or off from inside an app bundle; `codehud --version` prints the version.
 
+#[cfg(target_os = "macos")]
+mod composer;
 #[cfg(target_os = "macos")]
 mod corner;
 #[cfg(unix)]
@@ -25,6 +28,7 @@ fn main() -> anyhow::Result<ExitCode> {
         Some("claude") => claude(args.collect()),
         Some("dev") => dev(),
         Some("corner") => corner(),
+        Some("composer") => composer(&args.collect::<Vec<_>>()),
         Some("login") => login(&args.collect::<Vec<_>>()),
         Some("--version") => {
             println!("codehud {}", env!("CARGO_PKG_VERSION"));
@@ -66,6 +70,17 @@ fn corner() -> anyhow::Result<ExitCode> {
 #[cfg(not(target_os = "macos"))]
 fn corner() -> anyhow::Result<ExitCode> {
     anyhow::bail!("codehud corner runs only on macOS until the Windows and Linux corner windows")
+}
+
+#[cfg(target_os = "macos")]
+fn composer(args: &[OsString]) -> anyhow::Result<ExitCode> {
+    composer::run(args)
+}
+
+/// The composer's dev window comes to Windows and Linux with their platform layers (M6.1, M7.1).
+#[cfg(not(target_os = "macos"))]
+fn composer(_args: &[OsString]) -> anyhow::Result<ExitCode> {
+    anyhow::bail!("codehud composer runs only on macOS until the Windows and Linux platform layers")
 }
 
 #[cfg(unix)]

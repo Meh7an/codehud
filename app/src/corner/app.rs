@@ -98,7 +98,7 @@ impl CornerApp {
         let plate = PlateView::new(
             corner.plate_view(),
             corner.window().inner_size(),
-            &look,
+            look.theme,
             self.settings.general.design(),
         )?;
         self.log(plate.report());
@@ -334,7 +334,7 @@ impl CornerApp {
         let backing_scale = open.corner.window().scale_factor();
         let frame = open
             .plate
-            .draw(&scene, look, design, placement.scale, backing_scale)?;
+            .draw(&scene, look.theme, design, placement.scale, backing_scale)?;
         match frame {
             FrameStatus::Drawn => self.frames += 1,
             FrameStatus::Outdated => open.corner.request_redraw(),
