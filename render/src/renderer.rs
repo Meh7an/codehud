@@ -17,6 +17,7 @@ use crate::{
     shape::{self, Instance, ShapePipeline},
     target::{FRAME_FORMAT, FrameStatus, OffscreenTarget, WindowTarget},
     text::{IconRun, Key, MeasureText, Sizing, TextBlock, TextEngine, TextOptions},
+    text_layout::TextLayout,
 };
 
 /// How one frame maps the scene onto its target.
@@ -642,6 +643,11 @@ impl MeasureText for Renderer {
     /// The size the renderer lays `block` out at; the next frame draws that layout.
     fn measure_text(&mut self, block: &TextBlock, content_scale: f32) -> Size {
         self.text.measure(block, &self.sizing, content_scale)
+    }
+
+    /// The layout the renderer draws `block` with in the next frame.
+    fn text_layout(&mut self, block: &TextBlock, content_scale: f32) -> TextLayout {
+        self.text.layout(block, &self.sizing, content_scale)
     }
 }
 

@@ -110,6 +110,16 @@
         "$value": "{color.neutral.0}"
       }
     },
+    "selection": {
+      "fill": {
+        "$type": "color",
+        "$value": "{color.fg.default}"
+      },
+      "text": {
+        "$type": "color",
+        "$value": "{color.fg.inverse}"
+      }
+    },
     "accent": {
       "fg": {
         "$type": "color",

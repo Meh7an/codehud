@@ -382,6 +382,7 @@ dependencies = [
  "codehud-core",
  "codehud-render",
  "png",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -402,6 +403,7 @@ dependencies = [
  "resvg",
  "thiserror 2.0.21",
  "unicode-script",
+ "unicode-segmentation",
  "wgpu",
  "windows",
 ]

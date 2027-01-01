@@ -20,6 +20,7 @@ mod shared_target;
 mod spring;
 mod target;
 mod text;
+mod text_layout;
 
 pub use color::Color;
 pub use game_composite::GameCompositor;
@@ -35,6 +36,7 @@ pub use shared_target::SharedTarget;
 pub use spring::{Curve, Motion, Transition};
 pub use target::{FrameStatus, OffscreenTarget, WindowTarget};
 pub use text::{Align, IconRun, MeasureText, TextBlock, TextMeasure, TextOptions};
+pub use text_layout::{Affinity, Caret, CaretSpot, Cell, LayoutLine, Side, TextLayout};
 
 /// What can go wrong while setting up or drawing.
 #[derive(Debug, thiserror::Error)]

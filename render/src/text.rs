@@ -16,6 +16,7 @@ use crate::{
     gpu::Gpu,
     icons::{self, Icon, Icons},
     scene::{Point, Rect, Size, Space},
+    text_layout::{Basis, TextLayout},
 };
 
 /// Gives the size a text block takes once laid out, so a control can fit its label.
@@ -23,6 +24,9 @@ pub trait MeasureText {
     /// The size `block` takes, in logical px. `content_scale` is the HUD's size and couch scale,
     /// against which the x-height floor holds; 1 in the windows.
     fn measure_text(&mut self, block: &TextBlock, content_scale: f32) -> Size;
+
+    /// `block`'s lines and graphemes once laid out, for clicks, the caret and the selection.
+    fn text_layout(&mut self, block: &TextBlock, content_scale: f32) -> TextLayout;
 }
 
 /// Lays text out with the design's faces and sizes, without a GPU: the layout a renderer made
@@ -59,6 +63,10 @@ impl std::fmt::Debug for TextMeasure {
 impl MeasureText for TextMeasure {
     fn measure_text(&mut self, block: &TextBlock, content_scale: f32) -> Size {
         self.engine.measure(block, &self.sizing, content_scale)
+    }
+
+    fn text_layout(&mut self, block: &TextBlock, content_scale: f32) -> TextLayout {
+        self.engine.layout(block, &self.sizing, content_scale)
     }
 }
 
@@ -283,6 +291,31 @@ impl TextEngine {
         })
     }
 
+    /// `block`'s lines and graphemes once laid out.
+    pub(crate) fn layout(
+        &mut self,
+        block: &TextBlock,
+        sizing: &Sizing,
+        content_scale: f32,
+    ) -> TextLayout {
+        let key = self.key(block, sizing, content_scale);
+        let style = block.style;
+        let font_size = sizing.size(style.size, style.x_height, content_scale);
+        let width = block.width.unwrap_or_default();
+        let empty_x = match block.align {
+            Align::Start => 0.0,
+            Align::Center => width / 2.0,
+            Align::End => width,
+        };
+        let basis = Basis {
+            len: block.text.len(),
+            font_size,
+            line_height: font_size * style.line_height,
+            empty_x,
+        };
+        TextLayout::new(self.cache.get(&key), basis)
+    }
+
     /// Prepares one batch of text blocks (each with the key [`Self::key`] gave) and icons for
     /// `renderer`, placed by `space`.
     #[allow(clippy::too_many_arguments)]
@@ -454,7 +487,7 @@ fn viewport_size(viewport: &Viewport) -> (u32, u32) {
 }
 
 /// The byte offset of line `index` in the text the buffer was given (one newline each).
-fn line_offset(buffer: &Buffer, index: usize) -> usize {
+pub(crate) fn line_offset(buffer: &Buffer, index: usize) -> usize {
     buffer
         .lines
         .iter()

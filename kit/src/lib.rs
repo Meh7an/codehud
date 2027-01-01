@@ -3,10 +3,12 @@
 //! (D036): five come from input (pointer over, aimed, focused, pressed, and default) and four
 //! from its owner ([`Status`]). A [`Kit`] holds the controls of one window: their focus order,
 //! the one cursor that shows as aimed after a controller and as focused after a key, hit
-//! testing, the pointer, keys and controller input, and the AccessKit tree.
+//! testing, the pointer, keys and controller input, and the AccessKit tree. A [`TextEdit`]
+//! holds an editable field's text, selection, input method composition and undo history.
 
 mod control;
 mod controls;
+mod editing;
 mod input;
 mod kit;
 mod look;
@@ -18,6 +20,7 @@ pub use controls::{
     DiffLine, Format, GameChip, GameIcon, GameIconView, GameRow, GameState, RemapField, Segmented,
     Select, SetupSteps, SidebarItem, Slider, StatusBanner, StepCheck, Switch,
 };
+pub use editing::{Clipboard, Lines, MemoryClipboard, Movement, Reach, TextEdit};
 pub use input::{Device, Direction, PointerEvent};
 pub use kit::{Event, Id, Kit};
 pub use look::Look;

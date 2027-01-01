@@ -19,6 +19,8 @@
     --color-border-subtle: var(--color-neutral-300);
     --color-border-default: var(--color-neutral-200);
     --color-border-focus: var(--color-neutral-0);
+    --color-selection-fill: var(--color-fg-default);
+    --color-selection-text: var(--color-fg-inverse);
     --focus-ring-color: var(--color-border-focus);
     --icon-color-default: var(--color-fg-muted);
     --icon-color-strong: var(--color-fg-default);
@@ -43,6 +45,8 @@
     --color-border-subtle: var(--color-neutral-650);
     --color-border-default: var(--color-neutral-900);
     --color-border-focus: var(--color-neutral-1000);
+    --color-selection-fill: var(--color-fg-default);
+    --color-selection-text: var(--color-fg-inverse);
     --focus-ring-color: var(--color-border-focus);
     --icon-color-default: var(--color-fg-muted);
     --icon-color-strong: var(--color-fg-default);

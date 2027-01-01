@@ -79,6 +79,16 @@
         "$type": "color",
         "$value": "{color.neutral.1000}"
       }
+    },
+    "selection": {
+      "fill": {
+        "$type": "color",
+        "$value": "{color.fg.default}"
+      },
+      "text": {
+        "$type": "color",
+        "$value": "{color.fg.inverse}"
+      }
     }
   },
   "border": {

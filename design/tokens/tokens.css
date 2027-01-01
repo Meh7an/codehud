@@ -67,6 +67,8 @@
   --color-border-focus: var(--color-neutral-900);
   --color-border-rim: var(--color-neutral-950);
   --color-border-halo: var(--color-neutral-950);
+  --color-selection-fill: var(--color-fg-default);
+  --color-selection-text: var(--color-fg-inverse);
   --color-accent-default: var(--color-violet-400);
   --color-accent-fg: var(--color-violet-700);
   --color-accent-on: var(--color-violet-950);
@@ -257,6 +259,8 @@
   --timing-repeat-delay: 400ms;
   --timing-repeat-interval: 120ms;
   --timing-scrollbar-linger: 800ms;
+  --timing-caret-blink: 530ms;
+  --timing-caret-rest: 5000ms;
 
   /* stick */
   --stick-dead-zone: 0.3;
@@ -313,6 +317,9 @@
   --size-scrollbar-width: 4px;
   --size-scrollbar-inset: 2px;
   --size-scrollbar-min-length: 24px;
+  --size-caret-width: 2px;
+  --size-caret-height: 1.2;
+  --size-composer-max-lines: 5;
   --size-game-row-width: 400px;
   --size-game-row-min-height: 48px;
   --size-choice-card-width: 180px;
@@ -325,6 +332,9 @@
   --border-width-rim: 2px;
   --border-dash-length: 3px;
   --border-dash-gap: 2px;
+  --border-composition-width: var(--border-width-thin);
+  --border-composition-converting-width: var(--border-width-focus);
+  --border-composition-offset: 4px;
 
   /* icon */
   --icon-size-sm: 16px;
@@ -450,6 +460,8 @@
   --color-border-subtle: var(--color-neutral-750);
   --color-border-default: var(--color-neutral-600);
   --color-border-focus: var(--color-neutral-0);
+  --color-selection-fill: var(--color-fg-default);
+  --color-selection-text: var(--color-fg-inverse);
   --color-accent-fg: var(--color-violet-300);
   --color-accent-subtle: var(--color-violet-900);
   --color-status-needs-fg: var(--color-orange-300);
@@ -487,6 +499,8 @@
     --color-border-subtle: var(--color-neutral-750);
     --color-border-default: var(--color-neutral-600);
     --color-border-focus: var(--color-neutral-0);
+    --color-selection-fill: var(--color-fg-default);
+    --color-selection-text: var(--color-fg-inverse);
     --color-accent-fg: var(--color-violet-300);
     --color-accent-subtle: var(--color-violet-900);
     --color-status-needs-fg: var(--color-orange-300);
