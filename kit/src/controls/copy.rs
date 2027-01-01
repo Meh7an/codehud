@@ -1,32 +1,38 @@
-use std::any::Any;
+use std::{any::Any, time::Instant};
 
-use accesskit::{Action, Invalid, Node, NodeId, Role};
-use codehud_core::theme::text;
+use accesskit::{Action, ActionRequest, Invalid, Node, NodeId, Role};
+use codehud_core::{InputEvent, theme::text};
 use codehud_render::{
     Align, BoxShadow, Color, Fill, Icon, MeasureText, Outline, Point, Rect, Scene, Shape, Size,
     TextBlock,
 };
 
-use super::{centered_top, cursor_outline, icon, line, measure_line};
+use super::{centered_top, cursor_outline, field::TextField, icon, line, measure_line};
 use crate::{
-    control::{Control, Outcome, Paint, access_rect, outline_reach, scaled},
+    control::{Control, Editing, Outcome, Paint, access_rect, outline_reach, scaled},
+    input::Click,
     look::Look,
-    state::Status,
+    state::{Status, Visual},
 };
+
+/// The node id offset, from the copy field's own, where its value's text runs start: past its
+/// two parts' ids.
+const VALUE_RUNS: u64 = 16;
 
 /// The copy field (D052): a value in the code font, such as the launch option, beside a Copy
 /// button. Its owner copies the value when it is used, then marks it done ("Copied") or
-/// failed, with the failure line as its note.
-#[derive(Debug, Clone, PartialEq)]
+/// failed, with the failure line as its note. The value can be selected and copied by hand
+/// (D102): it is the first part, reached from the button with the left arrow, and the
+/// button is where the cursor lands.
+#[derive(Debug, Clone)]
 pub struct CopyField {
-    value: String,
+    value: TextField,
     on_panel: bool,
     status: Status,
     note: Option<String>,
     rect: Rect,
     field: Rect,
     button: Rect,
-    value_height: f32,
     label_height: f32,
 }
 
@@ -34,15 +40,15 @@ impl CopyField {
     /// A field holding `value`.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
+        let value: String = value.into();
         Self {
-            value: value.into(),
+            value: TextField::value("", &value),
             on_panel: false,
             status: Status::Ready,
             note: None,
             rect: Rect::default(),
             field: Rect::default(),
             button: Rect::default(),
-            value_height: 0.0,
             label_height: 0.0,
         }
     }
@@ -58,7 +64,19 @@ impl CopyField {
     /// The value.
     #[must_use]
     pub fn value(&self) -> &str {
-        &self.value
+        self.value.text()
+    }
+
+    /// Selects all the value, for someone to copy it by hand after copying failed.
+    pub fn select_value(&mut self) {
+        let len = self.value.text().len();
+        self.value.select(0..len);
+    }
+
+    /// The selected part of the value.
+    #[must_use]
+    pub fn selected(&self) -> &str {
+        self.value.edit().selected_text()
     }
 
     /// Sets the line shown under it when copying failed.
@@ -90,7 +108,7 @@ impl CopyField {
 
     fn field_width(&self, look: &Look, text: &mut dyn MeasureText) -> f32 {
         let tokens = look.tokens;
-        measure_line(text, &self.value, tokens.type_.code.md).width + 2.0 * tokens.space.inset.sm
+        measure_line(text, self.value(), tokens.type_.code.md).width + 2.0 * tokens.space.inset.sm
     }
 
     fn shows_note(&self) -> bool {
@@ -133,7 +151,7 @@ impl Control for CopyField {
             self.button_width(look, text),
             height,
         );
-        self.value_height = measure_line(text, &self.value, tokens.type_.code.md).height;
+        self.value.place(self.field, look, text);
         self.label_height = measure_line(text, self.label(), tokens.type_.label.md).height;
     }
 
@@ -142,7 +160,11 @@ impl Control for CopyField {
     }
 
     fn parts(&self) -> Vec<Rect> {
-        vec![self.button]
+        vec![self.field, self.button]
+    }
+
+    fn entry_part(&self) -> usize {
+        1
     }
 
     fn status(&self) -> Status {
@@ -151,6 +173,7 @@ impl Control for CopyField {
 
     fn set_status(&mut self, status: Status) {
         self.status = status;
+        self.value.set_status(status);
     }
 
     fn note(&self) -> Option<&str> {
@@ -165,13 +188,61 @@ impl Control for CopyField {
         true
     }
 
+    fn grab(&mut self, part: usize, click: Click, now: Instant) -> Option<Outcome> {
+        (part == 0)
+            .then(|| self.value.grab(0, click, now))
+            .flatten()
+    }
+
+    fn drag(&mut self, point: Point, now: Instant) -> Outcome {
+        self.value.drag(point, now)
+    }
+
+    fn release(&mut self, now: Instant) {
+        self.value.release(now);
+    }
+
+    fn takes_text(&self, part: usize) -> bool {
+        part == 0
+    }
+
+    fn type_text(
+        &mut self,
+        part: usize,
+        event: &InputEvent,
+        editing: &mut Editing<'_>,
+        now: Instant,
+    ) -> Option<Outcome> {
+        (part == 0)
+            .then(|| self.value.type_in(event, editing, now))
+            .flatten()
+    }
+
+    fn text_action(
+        &mut self,
+        part: usize,
+        request: &ActionRequest,
+        editing: &mut Editing<'_>,
+        now: Instant,
+    ) -> Option<Outcome> {
+        if part != 0 {
+            return None;
+        }
+        let own = request.target_node.0.checked_sub(1)?;
+        self.value
+            .act(request, NodeId(own + VALUE_RUNS), editing, now)
+    }
+
+    fn sync(&mut self, look: &Look, visuals: &[Visual], now: Instant) {
+        self.value.sync(look, &visuals[..visuals.len().min(1)], now);
+    }
+
     fn paint(&self, scene: &mut Scene, paint: &Paint<'_>) {
         let look = paint.look;
         let tokens = look.tokens;
         let colors = &tokens.color;
         let radius = tokens.radius.control;
         let outline = Outline::Rounded { radius };
-        let visual = paint.visual(0);
         let well = if self.on_panel {
             colors.surface.default
         } else {
@@ -185,15 +256,9 @@ impl Control for CopyField {
                     tokens.border.width.thin,
                 )),
         );
-        scene.push(line(
-            &self.value,
-            tokens.type_.code.md,
-            Color::token(colors.fg.default),
-            Point::new(
-                self.field.x + tokens.space.inset.sm,
-                centered_top(self.field, self.value_height),
-            ),
-        ));
+        self.value.paint_text(scene, look, paint.now);
+        cursor_outline(scene, self.field, radius, paint.visual(0), look);
+        let visual = paint.visual(1);
         let button = self.button;
         let resting = !visual.pointer_over;
         let fill = if !resting {
@@ -241,7 +306,7 @@ impl Control for CopyField {
             scene,
             button,
             outline_reach(look),
-            paint.scale(0),
+            paint.scale(1),
             |scene| {
                 scene.push(shape);
                 scene.push(glyph);
@@ -258,24 +323,32 @@ impl Control for CopyField {
         }
     }
 
-    fn nodes(&self, id: NodeId, _children: &[NodeId], _paint: &Paint<'_>) -> Vec<(NodeId, Node)> {
-        let mut node = Node::new(Role::Button);
-        node.set_label(self.label());
-        node.set_value(self.value.as_str());
-        node.set_bounds(access_rect(self.button));
+    fn nodes(&self, id: NodeId, children: &[NodeId], _paint: &Paint<'_>) -> Vec<(NodeId, Node)> {
+        let (Some(&value_id), Some(&button_id)) = (children.first(), children.get(1)) else {
+            return Vec::new();
+        };
+        let mut group = Node::new(Role::Group);
+        group.set_children(vec![value_id, button_id]);
+        group.set_bounds(access_rect(self.rect));
+        let mut button = Node::new(Role::Button);
+        button.set_label(self.label());
+        button.set_bounds(access_rect(self.button));
         if let Some(note) = self.note.as_deref().filter(|_| self.shows_note()) {
-            node.set_description(note);
+            button.set_description(note);
         }
         match self.status {
-            Status::Disabled => node.set_disabled(),
-            Status::Error => node.set_invalid(Invalid::True),
+            Status::Disabled => button.set_disabled(),
+            Status::Error => button.set_invalid(Invalid::True),
             _ => {}
         }
         if self.status.takes_input() {
-            node.add_action(Action::Click);
+            button.add_action(Action::Click);
         }
-        node.add_action(Action::Focus);
-        vec![(id, node)]
+        button.add_action(Action::Focus);
+        let mut nodes = vec![(id, group)];
+        nodes.extend(self.value.access(value_id, NodeId(id.0 + VALUE_RUNS)));
+        nodes.push((button_id, button));
+        nodes
     }
 
     fn as_any(&self) -> &dyn Any {

@@ -17,9 +17,10 @@ mod state;
 
 pub use control::{Control, Editing, Nudge, Outcome, Paint};
 pub use controls::{
-    BindingPart, Button, ButtonKind, Captured, ChangePreview, CopyField, DesignTile, DiffKind,
-    DiffLine, Format, GameChip, GameIcon, GameIconView, GameRow, GameState, RemapField, Segmented,
-    Select, SetupSteps, SidebarItem, Slider, StatusBanner, StepCheck, Switch, TextField,
+    BindingPart, Button, ButtonKind, Captured, ChangePreview, Chip, Composer, CopyField,
+    DesignTile, DiffKind, DiffLine, Format, GameChip, GameIcon, GameIconView, GameRow, GameState,
+    Mic, RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, StatusBanner, StepCheck,
+    Switch, TextField,
 };
 pub use editing::{Clipboard, Lines, MemoryClipboard, Movement, Reach, TextEdit};
 pub use input::{Click, Device, Direction, PointerEvent};

@@ -17,10 +17,10 @@ use codehud_core::{
     theme::{DESIGNS, DesignId, Theme, Tokens, text, tokens},
 };
 use codehud_kit::{
-    BindingPart, Button, ButtonKind, ChangePreview, Click, Control, CopyField, DesignTile, Device,
-    DiffLine, Event, GameChip, GameIcon, GameIconView, GameRow, GameState, Id, Kit, Lines, Look,
-    PointerEvent, RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, Status,
-    StatusBanner, StepCheck, Switch, TextField,
+    BindingPart, Button, ButtonKind, ChangePreview, Chip, Click, Composer, Control, CopyField,
+    DesignTile, Device, DiffLine, Event, GameChip, GameIcon, GameIconView, GameRow, GameState, Id,
+    Kit, Lines, Look, Mic, PointerEvent, RemapField, Segmented, Select, SetupSteps, SidebarItem,
+    Slider, Status, StatusBanner, StepCheck, Switch, TextField,
 };
 use codehud_render::{
     Align, BoxShadow, Color, Fill, Frame, Gpu, Icon, Layer, MeasureText, Motion, OffscreenTarget,
@@ -1228,7 +1228,7 @@ fn copy_fields(theme: Theme, name: &str) {
         let origin = sheet.origin();
         let id = kit.add(CopyField::new("codehud-launch %command%"));
         sheet.place(&mut kit, id, origin);
-        let button = kit.control::<CopyField>(id).expect("a copy field").parts()[0];
+        let button = kit.control::<CopyField>(id).expect("a copy field").parts()[1];
         apply(&mut kit, id, 0, button, input, start);
         sheet.finish(&[&kit]);
     }
@@ -1243,6 +1243,9 @@ fn copy_fields(theme: Theme, name: &str) {
         let mut kit = sheet.kit();
         let origin = sheet.origin();
         let mut field = CopyField::new("codehud-launch %command%");
+        if status == Status::Error {
+            field.select_value();
+        }
         field.set_note(note);
         let id = kit.add(field);
         kit.set_status(id, status, start);
@@ -1267,10 +1270,8 @@ enum Typing {
 
 /// One composer field `text` wide across the cell, on the HUD plate over the sheet's dark HUD
 /// cell, put in `typing`. A cursor arrives half a blink before the frame, so the caret shows.
-fn field_cell(sheet: &mut Sheet, text: &str, typing: Typing) {
-    let tokens = sheet.tokens;
-    let start = sheet.start;
-    let arrived = start + AFTER / 2;
+/// Paints the sheet's dark HUD cell behind the next cell; gives the cell's rectangle.
+fn hud_cell(sheet: &mut Sheet) -> Rect {
     let origin = sheet.origin();
     let cell = Rect::new(
         origin.x - PAD,
@@ -1280,8 +1281,48 @@ fn field_cell(sheet: &mut Sheet, text: &str, typing: Typing) {
     );
     sheet.content.push(
         Shape::new(cell, Outline::Rounded { radius: 0.0 })
-            .fill(Fill::Solid(Color::token(tokens.color.neutral._875))),
+            .fill(Fill::Solid(Color::token(sheet.tokens.color.neutral._875))),
     );
+    cell
+}
+
+/// Paints the sheet's `.plate` at `rect`: the plate color at the glass's opacity, its thin
+/// inner ring and its rim.
+fn hud_plate(sheet: &mut Sheet, rect: Rect) {
+    let tokens = sheet.tokens;
+    let radius = tokens.radius.container;
+    let rim = tokens.hud.mark.rim;
+    sheet.content.push(
+        Shape::new(
+            rect.grow(rim),
+            Outline::Rounded {
+                radius: radius + rim,
+            },
+        )
+        .fill(Fill::None)
+        .shadow(BoxShadow::ring(
+            Color::token(tokens.hud.mark.rim_color),
+            rim,
+        )),
+    );
+    sheet.content.push(
+        Shape::new(rect, Outline::Rounded { radius })
+            .fill(Fill::Solid(
+                Color::token(tokens.hud.plate.color).times(tokens.hud.glass.opacity),
+            ))
+            .shadow(BoxShadow::ring(
+                Color::token(tokens.hud.glass.ring),
+                tokens.border.width.thin,
+            )),
+    );
+}
+
+fn field_cell(sheet: &mut Sheet, text: &str, typing: Typing) {
+    let tokens = sheet.tokens;
+    let start = sheet.start;
+    let arrived = start + AFTER / 2;
+    let origin = sheet.origin();
+    let cell = hud_cell(sheet);
     let plate = Color::token(tokens.hud.plate.color).times(tokens.hud.glass.opacity);
     sheet.content.push(
         Shape::new(
@@ -1365,9 +1406,149 @@ fn text_fields(theme: Theme, name: &str) {
     sheet.draw(name);
 }
 
+/// What a composer cell shows, in the sheet's "Other composer" row.
+enum Composing {
+    Rest,
+    PointerOver,
+    Aimed,
+    Focused,
+    Mic(Mic),
+    Done,
+}
+
+/// One composer 250 px wide (the sheet's), its field, its Say it chip and, with text, Send
+/// reply, on the HUD plate, put in `composing`.
+fn composer_cell(sheet: &mut Sheet, composing: Composing) {
+    let start = sheet.start;
+    let arrived = start + AFTER / 2;
+    let origin = sheet.origin();
+    hud_cell(sheet);
+    let weight = DESIGNS[DesignId::DEFAULT as usize].icon_weight;
+    let mic = match composing {
+        Composing::Mic(mic) => mic,
+        _ => Mic::Ready,
+    };
+    let mut kit = sheet.kit();
+    let mut frame = Composer::new(weight);
+    frame.set_mic(mic);
+    let frame = kit.add(frame);
+    let mut field = TextField::new(text::composer_label(), Lines::Multi);
+    if matches!(composing, Composing::Done) {
+        field.set_text(text::composer_example());
+    }
+    let field = kit.add(field);
+    let mut say = Chip::new(mic.chip_label()).icon(Icon::Microphone, weight);
+    say.set_listening(mic == Mic::Listening);
+    let say = kit.add(say);
+    if !mic.chip_enabled() {
+        kit.set_status(say, Status::Disabled, start);
+    }
+    let send = matches!(composing, Composing::Done)
+        .then(|| kit.add(Chip::new(text::composer_send()).primary()));
+    let look = *kit.look();
+    let width = 250.0;
+    let inner = Composer::inner_width(&look, width);
+    let field_height = kit
+        .control::<TextField>(field)
+        .expect("a field")
+        .height_for(inner, &look, &mut sheet.renderer);
+    let say_size = kit.measure(say, &mut sheet.renderer);
+    let composer = kit.control_mut::<Composer>(frame).expect("a composer");
+    composer.set_room(field_height, say_size.height);
+    let height = composer.height_for(width, &look, &mut sheet.renderer);
+    let rect = Rect::new(origin.x, origin.y, width, height);
+    hud_plate(sheet, rect);
+    kit.place(frame, rect, &mut sheet.renderer);
+    let composer = kit.control::<Composer>(frame).expect("a composer");
+    let (field_rect, chips) = (composer.field_rect(), composer.chips_origin());
+    kit.place(field, field_rect, &mut sheet.renderer);
+    let say_rect = Rect::new(chips.x, chips.y, say_size.width, say_size.height);
+    kit.place(say, say_rect, &mut sheet.renderer);
+    if let Some(send) = send {
+        let size = kit.measure(send, &mut sheet.renderer);
+        let x = say_rect.x + say_rect.width + look.tokens.space.inline.xs;
+        kit.place(
+            send,
+            Rect::new(x, chips.y, size.width, size.height),
+            &mut sheet.renderer,
+        );
+    }
+    match composing {
+        Composing::PointerOver => {
+            kit.pointer(PointerEvent::Moved(field_rect.center()), start);
+        }
+        Composing::Aimed => kit.focus(field, Device::Controller, arrived),
+        Composing::Focused => kit.focus(field, Device::Keyboard, arrived),
+        _ => {}
+    }
+    sheet.finish(&[&kit]);
+}
+
+/// The Other composer in the sheet's columns (pressing acts on the chip, so no pressed cell):
+/// default, pointer over, aimed and focused on its field, no microphone, listening, speech
+/// missed and a typed reply; then the microphone not allowed (D107).
+fn composers(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(282.0, 240.0));
+    for composing in [
+        Composing::Rest,
+        Composing::PointerOver,
+        Composing::Aimed,
+        Composing::Focused,
+        Composing::Mic(Mic::Missing),
+        Composing::Mic(Mic::Listening),
+        Composing::Mic(Mic::Missed),
+        Composing::Done,
+        Composing::Mic(Mic::Denied),
+    ] {
+        composer_cell(&mut sheet, composing);
+    }
+    sheet.draw(name);
+}
+
+/// The HUD chip in the HUD's states (the sheet's `.is-*` rules): Say it at rest, pointed at,
+/// aimed, focused and pressed, disabled and listening; Send reply at rest and aimed.
+fn chips(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(160.0, 72.0));
+    let start = sheet.start;
+    let weight = DESIGNS[DesignId::DEFAULT as usize].icon_weight;
+    let say = || Chip::new(text::composer_say_it()).icon(Icon::Microphone, weight);
+    let mut cells: Vec<(Chip, Input, Status)> = INPUTS
+        .into_iter()
+        .map(|input| (say(), input, Status::Ready))
+        .collect();
+    cells.push((say(), Input::Rest, Status::Disabled));
+    let mut listening = Chip::new(text::composer_listening()).icon(Icon::Microphone, weight);
+    listening.set_listening(true);
+    cells.push((listening, Input::Rest, Status::Ready));
+    let send = || Chip::new(text::composer_send()).primary();
+    cells.push((send(), Input::Rest, Status::Ready));
+    cells.push((send(), Input::Aimed, Status::Ready));
+    for (chip, input, status) in cells {
+        let origin = sheet.origin();
+        hud_cell(&mut sheet);
+        let mut kit = sheet.kit();
+        let id = kit.add(chip);
+        kit.set_status(id, status, start);
+        let rect = sheet.place(&mut kit, id, origin);
+        apply(&mut kit, id, 0, rect, input, start);
+        sheet.finish(&[&kit]);
+    }
+    sheet.draw(name);
+}
+
 #[test]
 fn test_golden_text_fields() {
     text_fields(Theme::Dark, "text-field-dark");
+}
+
+#[test]
+fn test_golden_composers() {
+    composers(Theme::Dark, "composer-dark");
+}
+
+#[test]
+fn test_golden_chips() {
+    chips(Theme::Dark, "chip-dark");
 }
 
 #[test]

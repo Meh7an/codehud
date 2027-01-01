@@ -115,9 +115,8 @@ impl Kit {
     /// so the window can turn its input method off.
     #[must_use]
     pub fn text_input(&self) -> Option<Rect> {
-        let spot = self.cursor.filter(|spot| self.takes_input(*spot))?;
-        let control = &self.entries[spot.index].control;
-        control.takes_text().then(|| control.text_caret()).flatten()
+        let spot = self.text_target()?;
+        self.entries[spot.index].control.text_caret()
     }
 
     /// The window's look.
@@ -276,13 +275,14 @@ impl Kit {
                     self.close(open, &mut events, now);
                 } else if let Some(spot) = hit.filter(|spot| self.takes_input(*spot)) {
                     let control = &self.entries[spot.index].control;
-                    self.device = if control.takes_text() {
+                    let text = control.takes_text(spot.part);
+                    self.device = if text {
                         Device::Keyboard
                     } else {
                         Device::Pointer
                     };
                     self.cursor = Some(spot);
-                    if control.takes_aim() && !control.takes_text() {
+                    if control.takes_aim() && !text {
                         self.pressed = Some(Press {
                             spot,
                             by_pointer: true,
@@ -344,7 +344,7 @@ impl Kit {
                 return events;
             }
         }
-        if let Some(index) = self
+        if let Some(Spot { index, part }) = self
             .text_target()
             .filter(|_| device_of(event) == Some(Device::Keyboard))
         {
@@ -355,7 +355,7 @@ impl Kit {
             };
             let outcome = self.entries[index]
                 .control
-                .type_text(event, &mut editing, now);
+                .type_text(part, event, &mut editing, now);
             if let Some(outcome) = outcome {
                 self.device = Device::Keyboard;
                 self.report(index, outcome, &mut events, now);
@@ -495,9 +495,10 @@ impl Kit {
                 clipboard: self.clipboard.as_mut(),
                 keymap: self.keymap,
             };
-            let outcome = self.entries[spot.index]
-                .control
-                .text_action(request, &mut editing, now);
+            let outcome =
+                self.entries[spot.index]
+                    .control
+                    .text_action(spot.part, request, &mut editing, now);
             if let Some(outcome) = outcome {
                 self.report(spot.index, outcome, &mut events, now);
                 self.update_scales(now);
@@ -694,11 +695,10 @@ impl Kit {
     }
 
     /// The control under the cursor that takes keys and text first, if it takes input.
-    fn text_target(&self) -> Option<usize> {
-        self.cursor
-            .filter(|spot| self.takes_input(*spot))
-            .map(|spot| spot.index)
-            .filter(|index| self.entries[*index].control.takes_text())
+    fn text_target(&self) -> Option<Spot> {
+        self.cursor.filter(|spot| {
+            self.takes_input(*spot) && self.entries[spot.index].control.takes_text(spot.part)
+        })
     }
 
     fn takes_input(&self, spot: Spot) -> bool {
@@ -1625,23 +1625,72 @@ mod tests {
     fn test_the_copy_field_acts_on_its_button_and_reads_copied_when_done() {
         let mut w = games();
         let now = Instant::now();
-        let button = w.kit.entries[w.copy.0].control.parts()[0];
+        let button = w.kit.entries[w.copy.0].control.parts()[1];
 
         w.kit.pointer(down(button.center()), now);
         let clicked = w.kit.pointer(PointerEvent::Up(button.center()), now);
         w.kit.set_status(w.copy, Status::Done, now);
         let tree = w.kit.accessibility(1.0);
-        let copy = tree
-            .nodes
-            .iter()
-            .find(|(id, _)| *id == control_node(w.copy.0))
-            .map(|(_, node)| node.clone())
-            .expect("the copy field");
+        let node = |id: NodeId| {
+            tree.nodes
+                .iter()
+                .find(|(node, _)| *node == id)
+                .map(|(_, node)| node.clone())
+                .expect("the copy field's node")
+        };
+        let copy = node(part_node(w.copy.0, 1));
+        let value = node(part_node(w.copy.0, 0));
 
         assert_eq!(clicked, vec![Event::Activated(w.copy)]);
         assert_eq!(copy.role(), Role::Button);
         assert_eq!(copy.label(), Some(text::games_step_copied()));
-        assert_eq!(copy.value(), Some("codehud-launch %command%"));
+        assert_eq!(value.role(), Role::TextInput);
+        assert!(value.is_read_only());
+        assert_eq!(value.value(), Some("codehud-launch %command%"));
+    }
+
+    #[test]
+    fn test_the_copy_field_value_is_selected_by_pointer_and_copied_by_key() {
+        let mut w = games();
+        let now = Instant::now();
+        let field = w.kit.entries[w.copy.0].control.parts()[0];
+        let click = Click {
+            at: field.center(),
+            count: 2,
+            modifiers: Modifiers::default(),
+        };
+        let copy = KeyInput {
+            key: Some(Key::C),
+            down: true,
+            repeat: false,
+            modifiers: Modifiers {
+                meta: Keymap::native() == Keymap::Mac,
+                ctrl: Keymap::native() != Keymap::Mac,
+                ..Modifiers::default()
+            },
+            text: None,
+        };
+
+        w.kit.pointer(PointerEvent::Down(click), now);
+        w.kit.pointer(PointerEvent::Up(field.center()), now);
+        let selected = w
+            .kit
+            .control::<CopyField>(w.copy)
+            .expect("a copy field")
+            .selected()
+            .to_owned();
+        w.kit.feed(&InputEvent::Key(copy), now);
+        let typed = w.kit.feed(&key(Key::Backspace, true), now);
+        let pasted = w.kit.clipboard.read_text();
+
+        assert_eq!(w.kit.cursor(), Some((w.copy, 0)));
+        assert!(!selected.is_empty());
+        assert_eq!(pasted.as_deref(), Some(selected.as_str()));
+        assert_eq!(typed, Vec::new());
+        assert_eq!(
+            w.kit.control::<CopyField>(w.copy).map(CopyField::value),
+            Some("codehud-launch %command%")
+        );
     }
 
     #[test]

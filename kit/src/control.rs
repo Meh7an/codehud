@@ -125,16 +125,17 @@ pub trait Control: Any {
         None
     }
 
-    /// Whether keys, typed text and input method compositions reach it before the cursor
-    /// while the cursor is on it (a text field).
-    fn takes_text(&self) -> bool {
+    /// Whether keys, typed text and input method compositions reach `part` before the cursor
+    /// while the cursor is on it (a text field, the copy field's value).
+    fn takes_text(&self, _part: usize) -> bool {
         false
     }
 
-    /// Takes a key, typed text or a composition while the cursor is on it; `None` passes it on
-    /// to the cursor (Tab, Escape, a key going up).
+    /// Takes a key, typed text or a composition while the cursor is on `part`; `None` passes
+    /// it on to the cursor (Tab, Escape, a key going up).
     fn type_text(
         &mut self,
+        _part: usize,
         _event: &InputEvent,
         _editing: &mut Editing<'_>,
         _now: Instant,
@@ -142,10 +143,11 @@ pub trait Control: Any {
         None
     }
 
-    /// Acts on an assistive technology's text request: setting the selection or the value,
-    /// or replacing the selection. `None` when it holds no text.
+    /// Acts on an assistive technology's text request to `part`: setting the selection or the
+    /// value, or replacing the selection. `None` when it holds no text.
     fn text_action(
         &mut self,
+        _part: usize,
         _request: &ActionRequest,
         _editing: &mut Editing<'_>,
         _now: Instant,

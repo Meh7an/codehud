@@ -3,6 +3,8 @@
 mod banner;
 mod button;
 mod check;
+mod chip;
+mod composer;
 mod copy;
 mod field;
 mod game;
@@ -25,6 +27,8 @@ use codehud_render::{
 pub use banner::StatusBanner;
 pub use button::{Button, ButtonKind};
 pub use check::StepCheck;
+pub use chip::Chip;
+pub use composer::{Composer, Mic};
 pub use copy::CopyField;
 pub use field::TextField;
 pub use game::{GameChip, GameIcon, GameIconView, GameRow, GameState};

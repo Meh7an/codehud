@@ -31,6 +31,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct TextField {
     label: String,
+    kind: Kind,
     edit: TextEdit,
     status: Status,
     note: Option<String>,
@@ -47,13 +48,35 @@ pub struct TextField {
     drag: Option<Range<usize>>,
 }
 
+/// What a field is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// The composer's editable text, in its own box.
+    Composer,
+    /// A value to select and copy, not to edit, in the code font without a box of its own:
+    /// the copy field's (D102).
+    Value,
+}
+
 impl TextField {
     /// An empty field named `label` for assistive technologies, such as "Your answer".
     #[must_use]
     pub fn new(label: impl Into<String>, lines: Lines) -> Self {
+        Self::of_kind(label.into(), Kind::Composer, lines)
+    }
+
+    /// A read-only `value` named `label`, drawn in the code font on its owner's box.
+    pub(crate) fn value(label: impl Into<String>, value: &str) -> Self {
+        let mut field = Self::of_kind(label.into(), Kind::Value, Lines::Single);
+        field.edit.set_text(value);
+        field
+    }
+
+    fn of_kind(label: String, kind: Kind, lines: Lines) -> Self {
         let now = Instant::now();
         Self {
-            label: label.into(),
+            label,
+            kind,
             edit: TextEdit::new(lines),
             status: Status::Ready,
             note: None,
@@ -126,14 +149,23 @@ impl TextField {
     }
 
     fn block(&self, look: &Look, origin: Point, wrap: Option<f32>) -> TextBlock {
+        let tokens = look.tokens;
+        let (style, color) = match self.kind {
+            Kind::Composer => (tokens.type_.body.md, tokens.hud.plate.text),
+            Kind::Value => (tokens.type_.code.md, tokens.color.fg.default),
+        };
         TextBlock {
             text: self.edit.display_text().into_owned(),
-            style: look.tokens.type_.body.md,
-            color: Color::token(look.tokens.hud.plate.text),
+            style,
+            color: Color::token(color),
             origin,
             width: wrap,
             align: Align::Start,
         }
+    }
+
+    fn editable(&self) -> bool {
+        self.kind == Kind::Composer
     }
 
     /// The text laid out for a field `width` wide, with the wrap width it used, narrowed for
@@ -275,7 +307,7 @@ impl TextField {
     /// Whether the caret is on at `now`: while the cursor is on the field, blinking from the
     /// last key or move until `timing.caret-rest`, still without motion (D105).
     fn caret_on(&self, look: &Look, now: Instant) -> bool {
-        if !self.target || !self.status.takes_input() {
+        if !self.editable() || !self.target || !self.status.takes_input() {
             return false;
         }
         let Some(phase) = self.blink_phase(look, now) else {
@@ -347,6 +379,226 @@ impl TextField {
         }
     }
 
+    /// Takes a key, typed text or a composition; a value takes only moves, Select All and
+    /// Copy, and passes on the rest (Return and Space use its owner).
+    pub(crate) fn type_in(
+        &mut self,
+        event: &InputEvent,
+        editing: &mut Editing<'_>,
+        now: Instant,
+    ) -> Option<Outcome> {
+        let look = self.look?;
+        let outcome = match event {
+            InputEvent::Preedit { text, cursor } if self.editable() => {
+                self.edit
+                    .set_preedit(text, cursor.map(|(start, end)| start..end));
+                Outcome::Unchanged
+            }
+            InputEvent::Text(text) if self.editable() => {
+                if self.edit.commit(text) {
+                    Outcome::Changed
+                } else {
+                    Outcome::Unchanged
+                }
+            }
+            InputEvent::Key(input) => {
+                let command = editing.keymap.command(input, self.lines())?;
+                let reads = matches!(
+                    command,
+                    Command::Move { .. } | Command::SelectAll | Command::Copy
+                );
+                if !self.editable() && !reads {
+                    return None;
+                }
+                if self.edit.is_composing() {
+                    return Some(Outcome::Unchanged);
+                }
+                self.run(command, editing)
+            }
+            _ => return None,
+        };
+        self.relayout(&look, editing.text);
+        self.restart_blink(now);
+        Some(outcome)
+    }
+
+    /// Draws the text, its composition's underlines, the selection and the caret, clipped to
+    /// the text's view: everything but the box.
+    pub(crate) fn paint_text(&self, scene: &mut Scene, look: &Look, now: Instant) {
+        let Some(layout) = &self.layout else {
+            return;
+        };
+        let tokens = look.tokens;
+        let colors = &tokens.color;
+        let origin = self.text_origin();
+        let block = self.block(look, origin, self.wrap);
+        let composition = &tokens.border.composition;
+        let mut text = Scene::new();
+        text.push(block.clone());
+        if let Some(range) = self.edit.composition() {
+            self.underlines(&mut text, look, range, composition.width);
+        }
+        if let Some(range) = self.edit.converting() {
+            self.underlines(&mut text, look, range, composition.converting_width);
+        }
+        let size = layout.size();
+        let fits = self.scroll == Point::default()
+            && size.width <= self.view.width + 0.5
+            && size.height <= self.view.height + 0.5;
+        if fits {
+            for item in text.items() {
+                scene.push(item.clone());
+            }
+        } else {
+            scene.push(clip(self.view, text));
+        }
+        for rect in layout.range_rects(self.edit.display_selection()) {
+            let rect = Rect::new(
+                origin.x + rect.x,
+                origin.y + rect.y,
+                rect.width,
+                rect.height,
+            );
+            let Some(bounds) = intersect(rect, self.view) else {
+                continue;
+            };
+            let mut selected = Scene::new();
+            selected.push(
+                Shape::new(rect, Outline::Rounded { radius: 0.0 })
+                    .fill(Fill::Solid(Color::token(colors.selection.fill))),
+            );
+            selected.push(TextBlock {
+                color: Color::token(colors.selection.text),
+                ..block.clone()
+            });
+            scene.push(clip(bounds, selected));
+        }
+        if self.caret_on(look, now)
+            && let Some(caret) = self.caret_rect(look)
+        {
+            let room = Rect::new(
+                self.view.x - caret.width,
+                self.view.y,
+                self.view.width + 2.0 * caret.width,
+                self.view.height,
+            );
+            if let Some(bounds) = intersect(caret, room) {
+                let mut bar = Scene::new();
+                bar.push(
+                    Shape::new(caret, Outline::Rounded { radius: 0.0 })
+                        .fill(Fill::Solid(Color::token(tokens.hud.plate.text))),
+                );
+                scene.push(clip(bounds, bar));
+            }
+        }
+    }
+
+    /// Its AccessKit nodes: its own with `id`, then one text run per line from `first_run`.
+    /// A value is a read-only text input that takes only a new selection.
+    pub(crate) fn access(&self, id: NodeId, first_run: NodeId) -> Vec<(NodeId, Node)> {
+        let runs = self.runs();
+        let caret = self.edit.display_caret();
+        let anchor = if self.edit.is_composing() {
+            caret.index
+        } else {
+            self.edit.anchor()
+        };
+        let anchor_affinity = if anchor == caret.index {
+            caret.affinity
+        } else {
+            Affinity::After
+        };
+        let selection = TextSelection {
+            anchor: self.position(anchor, anchor_affinity, &runs, first_run),
+            focus: self.position(caret.index, caret.affinity, &runs, first_run),
+        };
+        let role = match self.lines() {
+            Lines::Single => Role::TextInput,
+            Lines::Multi => Role::MultilineTextInput,
+        };
+        let mut node = Node::new(role);
+        if !self.label.is_empty() {
+            node.set_label(self.label.as_str());
+        }
+        node.set_value(self.edit.display_text().as_ref());
+        node.set_bounds(access_rect(self.rect));
+        if let Some(note) = self
+            .note
+            .as_deref()
+            .filter(|_| self.status == Status::Error)
+        {
+            node.set_description(note);
+        }
+        match self.status {
+            Status::Disabled => node.set_disabled(),
+            Status::Error => node.set_invalid(Invalid::True),
+            _ => {}
+        }
+        if !self.editable() {
+            node.set_read_only();
+        }
+        node.add_action(Action::Focus);
+        if self.status.takes_input() {
+            node.add_action(Action::SetTextSelection);
+            if self.editable() {
+                node.add_action(Action::SetValue);
+                node.add_action(Action::ReplaceSelectedText);
+            }
+        }
+        node.set_text_selection(selection);
+        let children: Vec<NodeId> = (0..runs.len())
+            .map(|index| run_node(first_run, index))
+            .collect();
+        node.set_children(children);
+        let mut nodes = vec![(id, node)];
+        for (index, run) in runs.iter().enumerate() {
+            nodes.push((run_node(first_run, index), self.run_node_of(index, run)));
+        }
+        nodes
+    }
+
+    /// Acts on an assistive technology's text request, its text runs' node ids counting from
+    /// `first_run`; a value takes only a new selection.
+    pub(crate) fn act(
+        &mut self,
+        request: &ActionRequest,
+        first_run: NodeId,
+        editing: &mut Editing<'_>,
+        now: Instant,
+    ) -> Option<Outcome> {
+        let look = self.look?;
+        if self.edit.is_composing() {
+            return Some(Outcome::Unchanged);
+        }
+        let outcome = match (&request.action, &request.data) {
+            (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
+                let runs = self.runs();
+                let anchor = self.offset_of(selection.anchor, &runs, first_run)?;
+                let focus = self.offset_of(selection.focus, &runs, first_run)?;
+                self.edit.select(anchor, Caret::before(focus));
+                Outcome::Unchanged
+            }
+            (Action::SetValue, Some(ActionData::Value(value))) if self.editable() => {
+                if self.edit.replace_all(value) {
+                    Outcome::Changed
+                } else {
+                    Outcome::Unchanged
+                }
+            }
+            (Action::ReplaceSelectedText, Some(ActionData::Value(value))) if self.editable() => {
+                if self.edit.replace_selection(value) {
+                    Outcome::Changed
+                } else {
+                    Outcome::Unchanged
+                }
+            }
+            _ => return None,
+        };
+        self.relayout(&look, editing.text);
+        self.restart_blink(now);
+        Some(outcome)
+    }
+
     /// The bytes of the display text each text run holds: one per line on screen, a line's
     /// line break at its end.
     fn runs(&self) -> Vec<Range<usize>> {
@@ -381,7 +633,7 @@ impl TextField {
         offset: usize,
         affinity: Affinity,
         runs: &[Range<usize>],
-        id: NodeId,
+        first_run: NodeId,
     ) -> TextPosition {
         let text = self.edit.display_text();
         let count = |range: Range<usize>| text[range].graphemes(true).count();
@@ -397,7 +649,7 @@ impl TextField {
         };
         let run = &runs[index];
         TextPosition {
-            node: run_node(id, index),
+            node: run_node(first_run, index),
             character_index: count(run.start..offset.clamp(run.start, run.end)),
         }
     }
@@ -407,9 +659,9 @@ impl TextField {
         &self,
         position: TextPosition,
         runs: &[Range<usize>],
-        id: NodeId,
+        first_run: NodeId,
     ) -> Option<usize> {
-        let index = usize::try_from(position.node.0.checked_sub(id.0 + 1)?).ok()?;
+        let index = usize::try_from(position.node.0.checked_sub(first_run.0)?).ok()?;
         let run = runs.get(index)?;
         let text = self.edit.display_text();
         let offset = text[run.clone()]
@@ -512,12 +764,12 @@ impl TextField {
     }
 }
 
-/// The most text runs a field describes: each run's node id lives in the field's block of
+/// The most text runs a field describes: each run's node id lives in its control's block of
 /// 256 ids.
-const RUN_LIMIT: usize = 254;
+const RUN_LIMIT: usize = 224;
 
-fn run_node(id: NodeId, index: usize) -> NodeId {
-    NodeId(id.0 + 1 + index as u64)
+fn run_node(first_run: NodeId, index: usize) -> NodeId {
+    NodeId(first_run.0 + index as u64)
 }
 
 fn intersect(a: Rect, b: Rect) -> Option<Rect> {
@@ -635,86 +887,34 @@ impl Control for TextField {
         true
     }
 
-    fn takes_text(&self) -> bool {
+    fn takes_text(&self, _part: usize) -> bool {
         true
     }
 
     fn type_text(
         &mut self,
+        _part: usize,
         event: &InputEvent,
         editing: &mut Editing<'_>,
         now: Instant,
     ) -> Option<Outcome> {
-        let look = self.look?;
-        let outcome = match event {
-            InputEvent::Preedit { text, cursor } => {
-                self.edit
-                    .set_preedit(text, cursor.map(|(start, end)| start..end));
-                Outcome::Unchanged
-            }
-            InputEvent::Text(text) => {
-                if self.edit.commit(text) {
-                    Outcome::Changed
-                } else {
-                    Outcome::Unchanged
-                }
-            }
-            InputEvent::Key(input) => {
-                let command = editing.keymap.command(input, self.lines())?;
-                if self.edit.is_composing() {
-                    return Some(Outcome::Unchanged);
-                }
-                self.run(command, editing)
-            }
-            _ => return None,
-        };
-        self.relayout(&look, editing.text);
-        self.restart_blink(now);
-        Some(outcome)
+        self.type_in(event, editing, now)
     }
 
     fn text_action(
         &mut self,
+        _part: usize,
         request: &ActionRequest,
         editing: &mut Editing<'_>,
         now: Instant,
     ) -> Option<Outcome> {
-        let look = self.look?;
-        if self.edit.is_composing() {
-            return Some(Outcome::Unchanged);
-        }
-        let outcome = match (&request.action, &request.data) {
-            (Action::SetTextSelection, Some(ActionData::SetTextSelection(selection))) => {
-                let runs = self.runs();
-                let id = request.target_node;
-                let anchor = self.offset_of(selection.anchor, &runs, id)?;
-                let focus = self.offset_of(selection.focus, &runs, id)?;
-                self.edit.select(anchor, Caret::before(focus));
-                Outcome::Unchanged
-            }
-            (Action::SetValue, Some(ActionData::Value(value))) => {
-                if self.edit.replace_all(value) {
-                    Outcome::Changed
-                } else {
-                    Outcome::Unchanged
-                }
-            }
-            (Action::ReplaceSelectedText, Some(ActionData::Value(value))) => {
-                if self.edit.replace_selection(value) {
-                    Outcome::Changed
-                } else {
-                    Outcome::Unchanged
-                }
-            }
-            _ => return None,
-        };
-        self.relayout(&look, editing.text);
-        self.restart_blink(now);
-        Some(outcome)
+        let first_run = NodeId(request.target_node.0 + 1);
+        self.act(request, first_run, editing, now)
     }
 
     fn text_caret(&self) -> Option<Rect> {
         self.caret_rect(self.look.as_ref()?)
+            .filter(|_| self.editable())
     }
 
     fn sync(&mut self, look: &Look, visuals: &[Visual], now: Instant) {
@@ -769,59 +969,7 @@ impl Control for TextField {
                 .fill(Fill::Solid(Color::token(colors.neutral._950)))
                 .shadow(BoxShadow::ring(Color::token(ring), width)),
         );
-        if let Some(layout) = &self.layout {
-            let origin = self.text_origin();
-            let block = self.block(look, origin, self.wrap);
-            let composition = &tokens.border.composition;
-            let mut text = Scene::new();
-            text.push(block.clone());
-            if let Some(range) = self.edit.composition() {
-                self.underlines(&mut text, look, range, composition.width);
-            }
-            if let Some(range) = self.edit.converting() {
-                self.underlines(&mut text, look, range, composition.converting_width);
-            }
-            scene.push(clip(self.view, text));
-            for rect in layout.range_rects(self.edit.display_selection()) {
-                let rect = Rect::new(
-                    origin.x + rect.x,
-                    origin.y + rect.y,
-                    rect.width,
-                    rect.height,
-                );
-                let Some(bounds) = intersect(rect, self.view) else {
-                    continue;
-                };
-                let mut selected = Scene::new();
-                selected.push(
-                    Shape::new(rect, Outline::Rounded { radius: 0.0 })
-                        .fill(Fill::Solid(Color::token(colors.selection.fill))),
-                );
-                selected.push(TextBlock {
-                    color: Color::token(colors.selection.text),
-                    ..block.clone()
-                });
-                scene.push(clip(bounds, selected));
-            }
-            if self.caret_on(look, paint.now)
-                && let Some(caret) = self.caret_rect(look)
-            {
-                let room = Rect::new(
-                    self.view.x - caret.width,
-                    self.view.y,
-                    self.view.width + 2.0 * caret.width,
-                    self.view.height,
-                );
-                if let Some(bounds) = intersect(caret, room) {
-                    let mut bar = Scene::new();
-                    bar.push(
-                        Shape::new(caret, Outline::Rounded { radius: 0.0 })
-                            .fill(Fill::Solid(Color::token(tokens.hud.plate.text))),
-                    );
-                    scene.push(clip(bounds, bar));
-                }
-            }
-        }
+        self.paint_text(scene, look, paint.now);
         self.bar.paint(scene, self.bar_rects(), look, paint.now);
         let ring = Visual {
             aimed: false,
@@ -831,56 +979,7 @@ impl Control for TextField {
     }
 
     fn nodes(&self, id: NodeId, _children: &[NodeId], _paint: &Paint<'_>) -> Vec<(NodeId, Node)> {
-        let runs = self.runs();
-        let caret = self.edit.display_caret();
-        let anchor = if self.edit.is_composing() {
-            caret.index
-        } else {
-            self.edit.anchor()
-        };
-        let anchor_affinity = if anchor == caret.index {
-            caret.affinity
-        } else {
-            Affinity::After
-        };
-        let selection = TextSelection {
-            anchor: self.position(anchor, anchor_affinity, &runs, id),
-            focus: self.position(caret.index, caret.affinity, &runs, id),
-        };
-        let role = match self.lines() {
-            Lines::Single => Role::TextInput,
-            Lines::Multi => Role::MultilineTextInput,
-        };
-        let mut node = Node::new(role);
-        node.set_label(self.label.as_str());
-        node.set_value(self.edit.display_text().as_ref());
-        node.set_bounds(access_rect(self.rect));
-        if let Some(note) = self
-            .note
-            .as_deref()
-            .filter(|_| self.status == Status::Error)
-        {
-            node.set_description(note);
-        }
-        match self.status {
-            Status::Disabled => node.set_disabled(),
-            Status::Error => node.set_invalid(Invalid::True),
-            _ => {}
-        }
-        node.add_action(Action::Focus);
-        if self.status.takes_input() {
-            node.add_action(Action::SetTextSelection);
-            node.add_action(Action::SetValue);
-            node.add_action(Action::ReplaceSelectedText);
-        }
-        node.set_text_selection(selection);
-        let children: Vec<NodeId> = (0..runs.len()).map(|index| run_node(id, index)).collect();
-        node.set_children(children);
-        let mut nodes = vec![(id, node)];
-        for (index, run) in runs.iter().enumerate() {
-            nodes.push((run_node(id, index), self.run_node_of(index, run)));
-        }
-        nodes
+        self.access(id, NodeId(id.0 + 1))
     }
 
     fn as_any(&self) -> &dyn Any {
