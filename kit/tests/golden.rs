@@ -6,7 +6,10 @@
 #[path = "../../render/tests/support/golden.rs"]
 mod support;
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
 use codehud_core::{
     ControllerFamily, DeviceId, InputEvent, Key, KeyInput, Modifiers, PadButton,
@@ -51,10 +54,16 @@ struct Sheet {
     cell: Size,
     count: usize,
     content: Scene,
+    _turn: MutexGuard<'static, ()>,
 }
+
+/// One sheet's device at a time: on CI's software Vulkan driver the program crashed with a
+/// device per test at work in parallel.
+static GPU_TURN: Mutex<()> = Mutex::new(());
 
 impl Sheet {
     fn new(theme: Theme, cell: Size) -> Self {
+        let turn = GPU_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let tokens = tokens(theme, DesignId::DEFAULT);
         let gpu = Gpu::headless().expect("an adapter, hardware or software");
         let options = TextOptions::for_tokens(tokens, "en-US", false);
@@ -67,6 +76,7 @@ impl Sheet {
             cell,
             count: 0,
             content: Scene::new(),
+            _turn: turn,
         }
     }
 
