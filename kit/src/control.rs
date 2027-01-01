@@ -1,16 +1,37 @@
 use std::{any::Any, time::Instant};
 
-use accesskit::{Node, NodeId};
+use accesskit::{ActionRequest, Node, NodeId};
 use codehud_core::InputEvent;
 use codehud_render::{
     BoxShadow, Color, Fill, Layer, MeasureText, Outline, Point, Rect, Scene, Shape, Size, Transform,
 };
 
 use crate::{
-    input::{Device, Direction},
+    editing::Clipboard,
+    input::{Click, Device, Direction},
+    keymap::Keymap,
     look::Look,
     state::{Status, Visual},
 };
+
+/// What a text field edits with: the window's text layout, the clipboard and the system's
+/// editing keys.
+pub struct Editing<'a> {
+    /// Lays the field's text out, as the next frame draws it.
+    pub text: &'a mut dyn MeasureText,
+    /// The system clipboard.
+    pub clipboard: &'a mut dyn Clipboard,
+    /// Which system's editing keys to follow.
+    pub keymap: Keymap,
+}
+
+impl std::fmt::Debug for Editing<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Editing")
+            .field("keymap", &self.keymap)
+            .finish_non_exhaustive()
+    }
+}
 
 /// One control of the kit. Its owner sets its [`Status`]; the [`Kit`](crate::Kit) holding it
 /// tracks the pointer, the cursor and presses, and asks it to place, draw and describe itself.
@@ -98,9 +119,43 @@ pub trait Control: Any {
         None
     }
 
-    /// The pointer went down at `point` on `part`; `Some` takes the drag that follows, with
+    /// The pointer went down on `part` with `click`; `Some` takes the drag that follows, with
     /// what the press itself did (a slider jumps there).
-    fn grab(&mut self, _part: usize, _point: Point, _now: Instant) -> Option<Outcome> {
+    fn grab(&mut self, _part: usize, _click: Click, _now: Instant) -> Option<Outcome> {
+        None
+    }
+
+    /// Whether keys, typed text and input method compositions reach it before the cursor
+    /// while the cursor is on it (a text field).
+    fn takes_text(&self) -> bool {
+        false
+    }
+
+    /// Takes a key, typed text or a composition while the cursor is on it; `None` passes it on
+    /// to the cursor (Tab, Escape, a key going up).
+    fn type_text(
+        &mut self,
+        _event: &InputEvent,
+        _editing: &mut Editing<'_>,
+        _now: Instant,
+    ) -> Option<Outcome> {
+        None
+    }
+
+    /// Acts on an assistive technology's text request: setting the selection or the value,
+    /// or replacing the selection. `None` when it holds no text.
+    fn text_action(
+        &mut self,
+        _request: &ActionRequest,
+        _editing: &mut Editing<'_>,
+        _now: Instant,
+    ) -> Option<Outcome> {
+        None
+    }
+
+    /// Where the system's input method shows its candidates: the caret, in logical px of the
+    /// window's content.
+    fn text_caret(&self) -> Option<Rect> {
         None
     }
 

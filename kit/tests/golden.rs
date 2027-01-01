@@ -7,6 +7,7 @@
 mod support;
 
 use std::{
+    cell::RefCell,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -16,16 +17,40 @@ use codehud_core::{
     theme::{DESIGNS, DesignId, Theme, Tokens, text, tokens},
 };
 use codehud_kit::{
-    BindingPart, Button, ButtonKind, ChangePreview, Control, CopyField, DesignTile, Device,
-    DiffLine, GameChip, GameIcon, GameIconView, GameRow, GameState, Id, Kit, Look, PointerEvent,
-    RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, Status, StatusBanner,
-    StepCheck, Switch,
+    BindingPart, Button, ButtonKind, ChangePreview, Click, Control, CopyField, DesignTile, Device,
+    DiffLine, Event, GameChip, GameIcon, GameIconView, GameRow, GameState, Id, Kit, Lines, Look,
+    PointerEvent, RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, Status,
+    StatusBanner, StepCheck, Switch, TextField,
 };
 use codehud_render::{
     Align, BoxShadow, Color, Fill, Frame, Gpu, Icon, Layer, MeasureText, Motion, OffscreenTarget,
-    Outline, Point, Rect, Renderer, Scene, Shape, Size, TextBlock, TextOptions, Transform,
+    Outline, Point, Rect, Renderer, Scene, Shape, Size, TextBlock, TextMeasure, TextOptions,
+    Transform,
 };
 use support::check;
+
+thread_local! {
+    static MEASURE: RefCell<TextMeasure> = RefCell::new({
+        let tokens = tokens(Theme::Light, DesignId::DEFAULT);
+        TextMeasure::new(tokens, &TextOptions::for_tokens(tokens, "en-US", false))
+    });
+}
+
+/// Keys and controller input, laid out by one text measure per test thread (no cell here
+/// types text).
+trait Feed {
+    fn feed(&mut self, event: &InputEvent, now: Instant) -> Vec<Event>;
+}
+
+impl Feed for Kit {
+    fn feed(&mut self, event: &InputEvent, now: Instant) -> Vec<Event> {
+        MEASURE.with_borrow_mut(|measure| self.input(event, measure, now))
+    }
+}
+
+fn down(at: Point) -> PointerEvent {
+    PointerEvent::Down(Click::single(at))
+}
 
 /// Starts control `id`'s working spinner at `start`: a control that is born working (the step
 /// check) counts its turn from when it was added, which differs from machine to machine.
@@ -201,11 +226,11 @@ fn apply(kit: &mut Kit, id: Id, part: usize, rect: Rect, input: Input, start: In
             };
             kit.focus(id, device, start);
             for _ in 0..part {
-                kit.input(&step_right(device), start);
+                kit.feed(&step_right(device), start);
             }
         }
         Input::Pressed => {
-            kit.pointer(PointerEvent::Down(center), start);
+            kit.pointer(down(center), start);
             kit.pointer(PointerEvent::Moved(AWAY), start);
         }
     }
@@ -459,20 +484,20 @@ fn open_selects(theme: Theme, name: &str) {
                     Device::Keyboard
                 };
                 kit.focus(id, device, start);
-                kit.input(&confirm(device, true), start);
-                kit.input(&confirm(device, false), start);
+                kit.feed(&confirm(device, true), start);
+                kit.feed(&confirm(device, false), start);
                 for _ in 0..3 {
-                    kit.input(&step_up(device), start);
+                    kit.feed(&step_up(device), start);
                 }
             }
             _ => {
-                kit.pointer(PointerEvent::Down(field.center()), start);
+                kit.pointer(down(field.center()), start);
                 kit.pointer(PointerEvent::Up(field.center()), start);
                 let rows = kit.control::<Select>(id).expect("a select").parts();
                 if input == Input::PointerOver {
                     kit.pointer(PointerEvent::Moved(rows[2].center()), start);
                 } else if input == Input::Pressed {
-                    kit.pointer(PointerEvent::Down(rows[1].center()), start);
+                    kit.pointer(down(rows[1].center()), start);
                     kit.pointer(PointerEvent::Moved(AWAY), start);
                 } else {
                     kit.pointer(PointerEvent::Moved(AWAY), start);
@@ -507,7 +532,7 @@ fn sliders(theme: Theme, name: &str) {
         let id = kit.add(hud_size());
         let rect = sheet.place(&mut kit, id, origin);
         if input == Input::Pressed {
-            kit.pointer(PointerEvent::Down(rect.center()), start);
+            kit.pointer(down(rect.center()), start);
             kit.control_mut::<Slider>(id)
                 .expect("a slider")
                 .set_value(100);
@@ -568,7 +593,7 @@ fn remaps(theme: Theme, name: &str) {
     let waiting = kit.add(summon_field());
     sheet.place(&mut kit, waiting, origin);
     let field = field_rect(&kit, waiting);
-    kit.pointer(PointerEvent::Down(field.center()), start);
+    kit.pointer(down(field.center()), start);
     kit.pointer(PointerEvent::Up(field.center()), start);
     kit.pointer(PointerEvent::Moved(AWAY), start);
     sheet.finish(&[&kit]);
@@ -1225,6 +1250,124 @@ fn copy_fields(theme: Theme, name: &str) {
         sheet.finish(&[&kit]);
     }
     sheet.draw(name);
+}
+
+/// How a text field cell starts: where its text sits and what has happened to it.
+enum Typing {
+    Rest,
+    PointerOver,
+    Aimed,
+    Focused,
+    Selected(std::ops::Range<usize>),
+    Composing {
+        text: &'static str,
+        converting: usize,
+    },
+}
+
+/// One composer field `text` wide across the cell, on the HUD plate over the sheet's dark HUD
+/// cell, put in `typing`. A cursor arrives half a blink before the frame, so the caret shows.
+fn field_cell(sheet: &mut Sheet, text: &str, typing: Typing) {
+    let tokens = sheet.tokens;
+    let start = sheet.start;
+    let arrived = start + AFTER / 2;
+    let origin = sheet.origin();
+    let cell = Rect::new(
+        origin.x - PAD,
+        origin.y - PAD,
+        sheet.cell.width,
+        sheet.cell.height,
+    );
+    sheet.content.push(
+        Shape::new(cell, Outline::Rounded { radius: 0.0 })
+            .fill(Fill::Solid(Color::token(tokens.color.neutral._875))),
+    );
+    let plate = Color::token(tokens.hud.plate.color).times(tokens.hud.glass.opacity);
+    sheet.content.push(
+        Shape::new(
+            cell.grow(-PAD / 2.0),
+            Outline::Rounded {
+                radius: tokens.radius.control,
+            },
+        )
+        .fill(Fill::Solid(plate)),
+    );
+    let mut kit = sheet.kit();
+    let mut field = TextField::new(text::composer_label(), Lines::Multi);
+    field.set_text(text);
+    let id = kit.add(field);
+    let width = sheet.cell.width - 2.0 * PAD;
+    let look = *kit.look();
+    let height = kit.control::<TextField>(id).expect("a field").height_for(
+        width,
+        &look,
+        &mut sheet.renderer,
+    );
+    let rect = Rect::new(origin.x, origin.y, width, height);
+    kit.place(id, rect, &mut sheet.renderer);
+    match typing {
+        Typing::Rest => {}
+        Typing::PointerOver => {
+            kit.pointer(PointerEvent::Moved(rect.center()), start);
+        }
+        Typing::Aimed => kit.focus(id, Device::Controller, arrived),
+        Typing::Focused => kit.focus(id, Device::Keyboard, arrived),
+        Typing::Selected(range) => {
+            kit.control_mut::<TextField>(id)
+                .expect("a field")
+                .select(range);
+            kit.focus(id, Device::Keyboard, arrived);
+        }
+        Typing::Composing { text, converting } => {
+            kit.focus(id, Device::Keyboard, arrived);
+            let preedit = InputEvent::Preedit {
+                text: text.to_owned(),
+                cursor: Some((0, converting)),
+            };
+            kit.input(&preedit, &mut sheet.renderer, arrived);
+        }
+    }
+    sheet.finish(&[&kit]);
+}
+
+/// The composer's field as the sheet's HUD rows draw it (D102-D106, D109): empty at rest,
+/// pointed at, aimed and focused with the caret; then typed text, a selection, a
+/// right-to-left line, a composition with its part being converted, and five lines with the
+/// scroll bar.
+fn text_fields(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(360.0, 176.0));
+    let example = text::composer_example();
+    for typing in [
+        Typing::Rest,
+        Typing::PointerOver,
+        Typing::Aimed,
+        Typing::Focused,
+    ] {
+        field_cell(&mut sheet, "", typing);
+    }
+    field_cell(&mut sheet, example, Typing::Rest);
+    let kept = example.find("keep").expect("the example's middle");
+    let store = example.find(" for").expect("the example's end");
+    field_cell(&mut sheet, example, Typing::Selected(kept..store));
+    let zwnj = char::from_u32(0x200C).expect("the zero-width non-joiner");
+    let persian = format!("باید بدانیم این روی Redis اجرا می{zwnj}شود.");
+    field_cell(&mut sheet, &persian, Typing::Rest);
+    field_cell(
+        &mut sheet,
+        "",
+        Typing::Composing {
+            text: "keep the store",
+            converting: "keep the".len(),
+        },
+    );
+    let long = format!("{example}. ").repeat(5);
+    field_cell(&mut sheet, long.trim_end(), Typing::PointerOver);
+    sheet.draw(name);
+}
+
+#[test]
+fn test_golden_text_fields() {
+    text_fields(Theme::Dark, "text-field-dark");
 }
 
 #[test]

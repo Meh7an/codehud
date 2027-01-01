@@ -5,8 +5,10 @@ use codehud_core::InputEvent;
 use codehud_render::{Curve, MeasureText, Point, Rect, Scene, Size, Transition};
 
 use crate::{
-    control::{Control, Nudge, Outcome, Paint, contains},
+    control::{Control, Editing, Nudge, Outcome, Paint, contains},
+    editing::{Clipboard, MemoryClipboard},
     input::{Device, Direction, Nav, Navigator, PointerEvent},
+    keymap::Keymap,
     look::Look,
     state::{State, Status, Visual},
 };
@@ -63,6 +65,8 @@ pub struct Kit {
     hovered: Option<Spot>,
     pressed: Option<Press>,
     grabbed: Option<usize>,
+    clipboard: Box<dyn Clipboard>,
+    keymap: Keymap,
 }
 
 impl std::fmt::Debug for Kit {
@@ -90,7 +94,30 @@ impl Kit {
             hovered: None,
             pressed: None,
             grabbed: None,
+            clipboard: Box::new(MemoryClipboard::default()),
+            keymap: Keymap::native(),
         }
+    }
+
+    /// Sets the clipboard text fields copy to and paste from: the system's; a clipboard kept
+    /// in memory until then.
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn Clipboard>) {
+        self.clipboard = clipboard;
+    }
+
+    /// Sets which system's editing keys text fields follow; the native system's at first.
+    pub fn set_keymap(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+    }
+
+    /// Where the system's input method shows its candidates while the cursor is on a text
+    /// field that takes input: its caret, in logical px. `None` means no field wants typing,
+    /// so the window can turn its input method off.
+    #[must_use]
+    pub fn text_input(&self) -> Option<Rect> {
+        let spot = self.cursor.filter(|spot| self.takes_input(*spot))?;
+        let control = &self.entries[spot.index].control;
+        control.takes_text().then(|| control.text_caret()).flatten()
     }
 
     /// The window's look.
@@ -240,23 +267,28 @@ impl Kit {
                 }
             }
             PointerEvent::Left => self.hovered = None,
-            PointerEvent::Down(point) => {
-                let hit = self.hit(point);
+            PointerEvent::Down(click) => {
+                let hit = self.hit(click.at);
                 self.hovered = hit;
                 if let Some(open) = self.open_index()
                     && hit.is_none_or(|spot| spot.index != open)
                 {
                     self.close(open, &mut events, now);
                 } else if let Some(spot) = hit.filter(|spot| self.takes_input(*spot)) {
-                    self.device = Device::Pointer;
+                    let control = &self.entries[spot.index].control;
+                    self.device = if control.takes_text() {
+                        Device::Keyboard
+                    } else {
+                        Device::Pointer
+                    };
                     self.cursor = Some(spot);
-                    if self.entries[spot.index].control.takes_aim() {
+                    if control.takes_aim() && !control.takes_text() {
                         self.pressed = Some(Press {
                             spot,
                             by_pointer: true,
                         });
                     }
-                    let grab = self.entries[spot.index].control.grab(spot.part, point, now);
+                    let grab = self.entries[spot.index].control.grab(spot.part, click, now);
                     if let Some(outcome) = grab {
                         self.grabbed = Some(spot.index);
                         self.report(spot.index, outcome, &mut events, now);
@@ -285,9 +317,16 @@ impl Kit {
         events
     }
 
-    /// Handles a key or controller event. While a control is open, Escape or the back button
-    /// closes it, and a control that captures input (the remap field) takes it first.
-    pub fn input(&mut self, event: &InputEvent, now: Instant) -> Vec<Event> {
+    /// Handles a key, typed text, a composition or a controller event. While a control is
+    /// open, Escape or the back button closes it, and a control that captures input (the
+    /// remap field) takes it first; a text field under the cursor takes keys and text before
+    /// the cursor moves. `text` lays text out as the next frame draws it.
+    pub fn input(
+        &mut self,
+        event: &InputEvent,
+        text: &mut dyn MeasureText,
+        now: Instant,
+    ) -> Vec<Event> {
         let mut events = Vec::new();
         if let Some(index) = self.open_index() {
             if self.navigator.is_back(event) {
@@ -300,6 +339,25 @@ impl Kit {
             }
             if let Some(outcome) = self.entries[index].control.capture(event, now) {
                 self.navigator.let_go();
+                self.report(index, outcome, &mut events, now);
+                self.update_scales(now);
+                return events;
+            }
+        }
+        if let Some(index) = self
+            .text_target()
+            .filter(|_| device_of(event) == Some(Device::Keyboard))
+        {
+            let mut editing = Editing {
+                text,
+                clipboard: self.clipboard.as_mut(),
+                keymap: self.keymap,
+            };
+            let outcome = self.entries[index]
+                .control
+                .type_text(event, &mut editing, now);
+            if let Some(outcome) = outcome {
+                self.device = Device::Keyboard;
                 self.report(index, outcome, &mut events, now);
                 self.update_scales(now);
                 return events;
@@ -415,12 +473,37 @@ impl Kit {
     }
 
     /// Acts on an AccessKit request: a click uses the control, a focus moves the cursor,
-    /// increment and decrement step a slider, scrolling pages a scrolling box.
-    pub fn action(&mut self, request: &ActionRequest, now: Instant) -> Vec<Event> {
+    /// increment and decrement step a slider, scrolling pages a scrolling box, and a text
+    /// field sets its selection or value. `text` lays text out as the next frame draws it.
+    pub fn action(
+        &mut self,
+        request: &ActionRequest,
+        text: &mut dyn MeasureText,
+        now: Instant,
+    ) -> Vec<Event> {
         let mut events = Vec::new();
         let Some(spot) = self.node_spot(request.target_node) else {
             return events;
         };
+        if matches!(
+            request.action,
+            Action::SetTextSelection | Action::SetValue | Action::ReplaceSelectedText
+        ) && self.takes_input(spot)
+        {
+            let mut editing = Editing {
+                text,
+                clipboard: self.clipboard.as_mut(),
+                keymap: self.keymap,
+            };
+            let outcome = self.entries[spot.index]
+                .control
+                .text_action(request, &mut editing, now);
+            if let Some(outcome) = outcome {
+                self.report(spot.index, outcome, &mut events, now);
+                self.update_scales(now);
+                return events;
+            }
+        }
         let nudge = match request.action {
             Action::Increment => Some(Nudge::Step(Direction::Right)),
             Action::Decrement => Some(Nudge::Step(Direction::Left)),
@@ -610,6 +693,14 @@ impl Kit {
         }
     }
 
+    /// The control under the cursor that takes keys and text first, if it takes input.
+    fn text_target(&self) -> Option<usize> {
+        self.cursor
+            .filter(|spot| self.takes_input(*spot))
+            .map(|spot| spot.index)
+            .filter(|index| self.entries[*index].control.takes_text())
+    }
+
     fn takes_input(&self, spot: Spot) -> bool {
         self.entries
             .get(spot.index)
@@ -689,7 +780,9 @@ impl Kit {
 /// The kind of device `event` came from.
 fn device_of(event: &InputEvent) -> Option<Device> {
     match event {
-        InputEvent::Key(_) => Some(Device::Keyboard),
+        InputEvent::Key(_) | InputEvent::Text(_) | InputEvent::Preedit { .. } => {
+            Some(Device::Keyboard)
+        }
         InputEvent::PadButton { .. } | InputEvent::RightStick { .. } => Some(Device::Controller),
         _ => None,
     }
@@ -712,14 +805,43 @@ mod tests {
         ControllerFamily, DeviceId, Key, KeyChord, KeyInput, Modifiers, PadButton,
         theme::{DesignId, Theme, text, tokens},
     };
+    use std::cell::RefCell;
+
     use codehud_render::{Icon, Motion, TextMeasure, TextOptions};
 
     use super::*;
     use crate::{
-        BindingPart, Button, ButtonKind, Captured, ChangePreview, CopyField, DesignTile, DiffLine,
-        GameChip, GameIcon, GameRow, GameState, RemapField, Segmented, Select, SetupSteps,
-        SidebarItem, Slider, StatusBanner, StepCheck, Switch,
+        BindingPart, Button, ButtonKind, Captured, ChangePreview, Click, CopyField, DesignTile,
+        DiffLine, GameChip, GameIcon, GameRow, GameState, RemapField, Segmented, Select,
+        SetupSteps, SidebarItem, Slider, StatusBanner, StepCheck, Switch,
     };
+
+    thread_local! {
+        static MEASURE: RefCell<TextMeasure> = RefCell::new({
+            let tokens = tokens(Theme::Light, DesignId::DEFAULT);
+            TextMeasure::new(tokens, &TextOptions::for_tokens(tokens, "en-US", false))
+        });
+    }
+
+    /// Input and AccessKit requests laid out by one text measure per test thread.
+    trait Feed {
+        fn feed(&mut self, event: &InputEvent, now: Instant) -> Vec<Event>;
+        fn ask(&mut self, request: &ActionRequest, now: Instant) -> Vec<Event>;
+    }
+
+    impl Feed for Kit {
+        fn feed(&mut self, event: &InputEvent, now: Instant) -> Vec<Event> {
+            MEASURE.with_borrow_mut(|measure| self.input(event, measure, now))
+        }
+
+        fn ask(&mut self, request: &ActionRequest, now: Instant) -> Vec<Event> {
+            MEASURE.with_borrow_mut(|measure| self.action(request, measure, now))
+        }
+    }
+
+    fn down(at: Point) -> PointerEvent {
+        PointerEvent::Down(Click::single(at))
+    }
 
     struct Window {
         kit: Kit,
@@ -808,10 +930,10 @@ mod tests {
         let mut order = Vec::new();
 
         for _ in 0..5 {
-            w.kit.input(&key(Key::Tab, true), now);
+            w.kit.feed(&key(Key::Tab, true), now);
             order.push(w.kit.cursor().map(|(id, _)| id));
         }
-        w.kit.input(&shift_tab(), now);
+        w.kit.feed(&shift_tab(), now);
 
         assert_eq!(
             order,
@@ -825,9 +947,9 @@ mod tests {
         let mut w = window();
         let now = Instant::now();
 
-        w.kit.input(&pad(PadButton::DpadDown, true), now);
+        w.kit.feed(&pad(PadButton::DpadDown, true), now);
         let aimed = w.kit.state(w.button);
-        w.kit.input(&key(Key::Tab, true), now);
+        w.kit.feed(&key(Key::Tab, true), now);
         let focused = w.kit.state(w.switch);
         let before = w.kit.state(w.button);
 
@@ -845,10 +967,10 @@ mod tests {
 
         w.kit.pointer(PointerEvent::Moved(on_button), now);
         let hovered = w.kit.state(w.button);
-        w.kit.pointer(PointerEvent::Down(on_button), now);
+        w.kit.pointer(down(on_button), now);
         let pressed = w.kit.state(w.button);
         let moved_away = w.kit.pointer(PointerEvent::Up(on_switch), now);
-        w.kit.pointer(PointerEvent::Down(on_button), now);
+        w.kit.pointer(down(on_button), now);
         let clicked = w.kit.pointer(PointerEvent::Up(on_button), now);
 
         assert_eq!(hovered, State::PointerOver);
@@ -866,14 +988,14 @@ mod tests {
         let on_button = center(&w.kit, w.button);
         w.kit.set_status(w.button, Status::Disabled, now);
 
-        w.kit.pointer(PointerEvent::Down(on_button), now);
+        w.kit.pointer(down(on_button), now);
         let clicked = w.kit.pointer(PointerEvent::Up(on_button), now);
-        w.kit.input(&key(Key::Tab, true), now);
+        w.kit.feed(&key(Key::Tab, true), now);
         let on_disabled = w.kit.cursor().map(|(id, _)| id);
         w.kit.set_status(w.button, Status::Working, now);
-        w.kit.input(&key(Key::Enter, true), now);
+        w.kit.feed(&key(Key::Enter, true), now);
         let pressed = w.kit.visual(w.button, 0).pressed;
-        let entered = w.kit.input(&key(Key::Enter, false), now);
+        let entered = w.kit.feed(&key(Key::Enter, false), now);
 
         assert!(clicked.is_empty());
         assert_eq!(on_disabled, Some(w.button));
@@ -886,12 +1008,12 @@ mod tests {
     fn test_losing_input_cancels_a_press() {
         let mut w = window();
         let now = Instant::now();
-        w.kit.input(&key(Key::Tab, true), now);
-        w.kit.input(&key(Key::Space, true), now);
+        w.kit.feed(&key(Key::Tab, true), now);
+        w.kit.feed(&key(Key::Space, true), now);
 
         w.kit.set_status(w.button, Status::Working, now);
         w.kit.set_status(w.button, Status::Ready, now);
-        let released = w.kit.input(&key(Key::Space, false), now);
+        let released = w.kit.feed(&key(Key::Space, false), now);
 
         assert!(released.is_empty());
     }
@@ -900,14 +1022,14 @@ mod tests {
     fn test_return_or_the_confirm_button_turns_the_switch() {
         let mut w = window();
         let now = Instant::now();
-        w.kit.input(&key(Key::Tab, true), now);
-        w.kit.input(&key(Key::Tab, true), now);
+        w.kit.feed(&key(Key::Tab, true), now);
+        w.kit.feed(&key(Key::Tab, true), now);
 
-        w.kit.input(&key(Key::Enter, true), now);
+        w.kit.feed(&key(Key::Enter, true), now);
         let pressed = w.kit.state(w.switch);
-        let by_key = w.kit.input(&key(Key::Enter, false), now);
-        w.kit.input(&pad(PadButton::FaceBottom, true), now);
-        let by_pad = w.kit.input(&pad(PadButton::FaceBottom, false), now);
+        let by_key = w.kit.feed(&key(Key::Enter, false), now);
+        w.kit.feed(&pad(PadButton::FaceBottom, true), now);
+        let by_pad = w.kit.feed(&pad(PadButton::FaceBottom, false), now);
 
         assert_eq!(pressed, State::Pressed);
         assert_eq!(by_key, vec![Event::Changed(w.switch)]);
@@ -923,14 +1045,14 @@ mod tests {
         w.kit.focus(w.segmented, Device::Keyboard, now);
         let entered = w.kit.cursor();
 
-        w.kit.input(&key(Key::Right, true), now);
+        w.kit.feed(&key(Key::Right, true), now);
         let moved = w.kit.cursor();
         let focused = w.kit.visual(w.segmented, 1).state();
-        w.kit.input(&key(Key::Space, true), now);
-        let picked = w.kit.input(&key(Key::Space, false), now);
-        w.kit.input(&key(Key::Space, true), now);
-        let again = w.kit.input(&key(Key::Space, false), now);
-        w.kit.input(&key(Key::Right, true), now);
+        w.kit.feed(&key(Key::Space, true), now);
+        let picked = w.kit.feed(&key(Key::Space, false), now);
+        w.kit.feed(&key(Key::Space, true), now);
+        let again = w.kit.feed(&key(Key::Space, false), now);
+        w.kit.feed(&key(Key::Right, true), now);
         let left_it = w.kit.cursor();
 
         assert_eq!(entered, Some((w.segmented, 0)));
@@ -948,11 +1070,11 @@ mod tests {
         let mut w = window();
         let start = Instant::now();
 
-        w.kit.input(&pad(PadButton::DpadDown, true), start);
+        w.kit.feed(&pad(PadButton::DpadDown, true), start);
         w.kit.tick(start + Duration::from_millis(400));
         w.kit.tick(start + Duration::from_millis(520));
         let held = w.kit.cursor().map(|(id, _)| id);
-        w.kit.input(
+        w.kit.feed(
             &pad(PadButton::DpadDown, false),
             start + Duration::from_millis(600),
         );
@@ -967,10 +1089,10 @@ mod tests {
         let start = Instant::now();
         let settle = w.kit.look().tokens.motion.spring.spatial.settle;
 
-        w.kit.input(&pad(PadButton::DpadDown, true), start);
+        w.kit.feed(&pad(PadButton::DpadDown, true), start);
         let midway = w.kit.entries[w.button.0].scales[0].value(start);
         let settled = w.kit.entries[w.button.0].scales[0].value(start + settle);
-        w.kit.input(&key(Key::Tab, true), start + settle);
+        w.kit.feed(&key(Key::Tab, true), start + settle);
         let keyed = w.kit.entries[w.button.0].scales[0].value(start + settle);
 
         assert!((midway - 1.0).abs() < 1e-4);
@@ -1036,9 +1158,9 @@ mod tests {
 
         let clicked = w
             .kit
-            .action(&request(control_node(w.switch.0), Action::Click), now);
+            .ask(&request(control_node(w.switch.0), Action::Click), now);
         w.kit
-            .action(&request(part_node(w.segmented.0, 1), Action::Focus), now);
+            .ask(&request(part_node(w.segmented.0, 1), Action::Focus), now);
 
         assert_eq!(clicked, vec![Event::Changed(w.switch)]);
         assert_eq!(w.kit.cursor(), Some((w.segmented, 1)));
@@ -1147,8 +1269,8 @@ mod tests {
     }
 
     fn press(kit: &mut Kit, key_name: Key, now: Instant) -> Vec<Event> {
-        kit.input(&key(key_name, true), now);
-        kit.input(&key(key_name, false), now)
+        kit.feed(&key(key_name, true), now);
+        kit.feed(&key(key_name, false), now)
     }
 
     #[test]
@@ -1158,11 +1280,11 @@ mod tests {
         let mut tabbed = Vec::new();
 
         for _ in 0..4 {
-            w.kit.input(&key(Key::Tab, true), now);
+            w.kit.feed(&key(Key::Tab, true), now);
             tabbed.push(w.kit.cursor().map(|(id, _)| id));
         }
         w.kit.focus(w.button, Device::Controller, now);
-        w.kit.input(&pad(PadButton::DpadDown, true), now);
+        w.kit.feed(&pad(PadButton::DpadDown, true), now);
 
         assert_eq!(tabbed, [w.button, w.banner, w.preview, w.slider].map(Some));
         assert_eq!(w.kit.cursor().map(|(id, _)| id), Some(w.slider));
@@ -1177,8 +1299,8 @@ mod tests {
 
         let opened = press(&mut w.kit, Key::Enter, now);
         let on_current = w.kit.cursor();
-        w.kit.input(&key(Key::Up, true), now);
-        w.kit.input(&key(Key::Up, true), now);
+        w.kit.feed(&key(Key::Up, true), now);
+        w.kit.feed(&key(Key::Up, true), now);
         let picked = press(&mut w.kit, Key::Enter, now);
 
         assert_eq!(opened, vec![Event::Opened(w.select)]);
@@ -1197,8 +1319,8 @@ mod tests {
         w.kit.focus(w.select, Device::Keyboard, now);
         press(&mut w.kit, Key::Space, now);
 
-        let closed = w.kit.input(&key(Key::Escape, true), now);
-        let back = w.kit.input(&key(Key::Escape, true), now);
+        let closed = w.kit.feed(&key(Key::Escape, true), now);
+        let back = w.kit.feed(&key(Key::Escape, true), now);
 
         assert_eq!(closed, vec![Event::Closed(w.select)]);
         assert_eq!(back, vec![Event::Back]);
@@ -1211,9 +1333,9 @@ mod tests {
         let field = center(&w.kit, w.select);
         let button = center(&w.kit, w.button);
 
-        w.kit.pointer(PointerEvent::Down(field), now);
+        w.kit.pointer(down(field), now);
         let opened = w.kit.pointer(PointerEvent::Up(field), now);
-        let outside = w.kit.pointer(PointerEvent::Down(button), now);
+        let outside = w.kit.pointer(down(button), now);
         let released = w.kit.pointer(PointerEvent::Up(button), now);
 
         assert_eq!(opened, vec![Event::Opened(w.select)]);
@@ -1227,15 +1349,15 @@ mod tests {
         let now = Instant::now();
         w.kit.focus(w.slider, Device::Keyboard, now);
 
-        let right = w.kit.input(&key(Key::Right, true), now);
+        let right = w.kit.feed(&key(Key::Right, true), now);
         let stepped = w.kit.control::<Slider>(w.slider).expect("a slider").value();
-        w.kit.input(&key(Key::End, true), now);
+        w.kit.feed(&key(Key::End, true), now);
         let ended = w.kit.control::<Slider>(w.slider).expect("a slider").value();
-        w.kit.input(&key(Key::Down, true), now);
+        w.kit.feed(&key(Key::Down, true), now);
         let left_it = w.kit.cursor().map(|(id, _)| id);
         let rect = w.kit.entries[w.slider.0].control.rect();
         let start = Point::new(rect.x, rect.center().y);
-        let grabbed = w.kit.pointer(PointerEvent::Down(start), now);
+        let grabbed = w.kit.pointer(down(start), now);
         let released = w.kit.pointer(PointerEvent::Up(start), now);
 
         assert_eq!(right, vec![Event::Changed(w.slider)]);
@@ -1268,9 +1390,9 @@ mod tests {
         });
 
         let opened = press(&mut w.kit, Key::Enter, now);
-        let caught = w.kit.input(&chord, now);
+        let caught = w.kit.feed(&chord, now);
         press(&mut w.kit, Key::Enter, now);
-        let cancelled = w.kit.input(&pad(ControllerFamily::Other.back(), true), now);
+        let cancelled = w.kit.feed(&pad(ControllerFamily::Other.back(), true), now);
 
         assert_eq!(opened, vec![Event::Opened(w.remap)]);
         assert_eq!(caught, vec![Event::Changed(w.remap)]);
@@ -1300,15 +1422,15 @@ mod tests {
                 .scroll()
         };
         for _ in 0..3 {
-            w.kit.input(&key(Key::Tab, true), now);
+            w.kit.feed(&key(Key::Tab, true), now);
         }
 
-        w.kit.input(&key(Key::Down, true), now);
+        w.kit.feed(&key(Key::Down, true), now);
         let line = scroll(&w.kit).y;
-        w.kit.input(&key(Key::End, true), now);
+        w.kit.feed(&key(Key::End, true), now);
         let end = scroll(&w.kit).y;
-        w.kit.input(&key(Key::Home, true), now);
-        w.kit.input(&key(Key::Up, true), now);
+        w.kit.feed(&key(Key::Home, true), now);
+        w.kit.feed(&key(Key::Up, true), now);
         let stayed = w.kit.cursor().map(|(id, _)| id);
         let later = now + Duration::from_secs(1);
         let at = center(&w.kit, w.preview);
@@ -1447,13 +1569,13 @@ mod tests {
         let mut tabbed = Vec::new();
 
         for _ in 0..5 {
-            w.kit.input(&key(Key::Tab, true), now);
+            w.kit.feed(&key(Key::Tab, true), now);
             tabbed.push(w.kit.cursor().map(|(id, _)| id));
         }
         let on_chip = center(&w.kit, w.chip);
         w.kit.pointer(PointerEvent::Moved(on_chip), now);
         let hovered = w.kit.visual(w.chip, 0).pointer_over;
-        let clicked = w.kit.pointer(PointerEvent::Down(on_chip), now);
+        let clicked = w.kit.pointer(down(on_chip), now);
 
         assert_eq!(tabbed, [w.tile, w.row, w.switch, w.copy, w.tile].map(Some));
         assert!(!hovered);
@@ -1505,7 +1627,7 @@ mod tests {
         let now = Instant::now();
         let button = w.kit.entries[w.copy.0].control.parts()[0];
 
-        w.kit.pointer(PointerEvent::Down(button.center()), now);
+        w.kit.pointer(down(button.center()), now);
         let clicked = w.kit.pointer(PointerEvent::Up(button.center()), now);
         w.kit.set_status(w.copy, Status::Done, now);
         let tree = w.kit.accessibility(1.0);

@@ -1,6 +1,8 @@
 use std::{collections::HashMap, time::Instant};
 
-use codehud_core::{ControllerFamily, DeviceId, InputConfig, InputEvent, Key, PadButton};
+use codehud_core::{
+    ControllerFamily, DeviceId, InputConfig, InputEvent, Key, Modifiers, PadButton,
+};
 use codehud_render::Point;
 
 use crate::look::Look;
@@ -13,8 +15,8 @@ pub enum PointerEvent {
     Moved(Point),
     /// The pointer left the window.
     Left,
-    /// The primary button went down here.
-    Down(Point),
+    /// The primary button went down.
+    Down(Click),
     /// The primary button came up here.
     Up(Point),
     /// The wheel or a trackpad scrolled over `at` by `dx` and `dy` logical px: positive shows
@@ -27,6 +29,30 @@ pub enum PointerEvent {
         /// The vertical distance.
         dy: f32,
     },
+}
+
+/// A press of the primary button: where, which click of a run it is (2 for a double click, as
+/// the system counts them), and the modifiers held.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Click {
+    /// Where it went down.
+    pub at: Point,
+    /// Its place in a run of clicks, from 1.
+    pub count: u32,
+    /// The modifiers held.
+    pub modifiers: Modifiers,
+}
+
+impl Click {
+    /// A single click at `at` with no modifier held.
+    #[must_use]
+    pub fn single(at: Point) -> Self {
+        Self {
+            at,
+            count: 1,
+            modifiers: Modifiers::default(),
+        }
+    }
 }
 
 /// The kind of device that moved the cursor last, which decides how the cursor shows: aimed

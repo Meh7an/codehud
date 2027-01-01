@@ -55,6 +55,9 @@ pub enum Movement {
     LineStart,
     /// The end of the line on screen.
     LineEnd,
+    /// The line's edge toward a side on screen: its end on that side in a right-to-left line
+    /// (Command+arrow on macOS).
+    LineEdge(Side),
     /// One line up, keeping the column; from the first line, to the start of the text.
     Up,
     /// One line down, keeping the column; from the last line, to the end of the text.
@@ -192,6 +195,12 @@ impl TextEdit {
         self.selection.caret
     }
 
+    /// The selection's fixed end, where it started.
+    #[must_use]
+    pub fn anchor(&self) -> usize {
+        self.selection.anchor
+    }
+
     /// The selected bytes, empty when only the caret shows.
     #[must_use]
     pub fn selection(&self) -> Range<usize> {
@@ -274,6 +283,10 @@ impl TextEdit {
             }
             Movement::LineStart => layout.line_start(caret),
             Movement::LineEnd => layout.line_end(caret),
+            Movement::LineEdge(side) if (side == Side::Left) != layout.is_rtl(caret) => {
+                layout.line_start(caret)
+            }
+            Movement::LineEdge(_) => layout.line_end(caret),
             Movement::Up | Movement::Down => {
                 let x = self.goal_x.unwrap_or_else(|| layout.caret_spot(caret).x);
                 goal_x = Some(x);
@@ -446,11 +459,27 @@ impl TextEdit {
         let Some(text) = clipboard.read_text() else {
             return false;
         };
-        let text = self.clean(&text);
-        if text.is_empty() {
+        self.replace_selection(&text)
+    }
+
+    /// Puts `text` over the selection in a step of its own (an assistive technology
+    /// replacing it); whether the text changed. Nothing while composing.
+    pub fn replace_selection(&mut self, text: &str) -> bool {
+        let text = self.clean(text);
+        if text.is_empty() || self.is_composing() {
             return false;
         }
         self.replace(self.selection(), &text, Kind::Other)
+    }
+
+    /// Replaces all the text in a step of its own (an assistive technology setting the
+    /// value), with the caret at its end; whether the text changed. Nothing while composing.
+    pub fn replace_all(&mut self, text: &str) -> bool {
+        let text = self.clean(text);
+        if text == self.text || self.is_composing() {
+            return false;
+        }
+        self.replace(0..self.text.len(), &text, Kind::Other)
     }
 
     /// Shows what an input method is composing at the caret: `text`, with `cursor` the byte
@@ -504,8 +533,8 @@ impl TextEdit {
         Cow::Owned(text)
     }
 
-    /// The caret in [`Self::display_text`]: at the input method's caret or the end of the
-    /// part being converted while composing.
+    /// The caret in [`Self::display_text`]: at the input method's caret while composing, and
+    /// after the composition while a part of it is being converted.
     #[must_use]
     pub fn display_caret(&self) -> Caret {
         match &self.preedit {
@@ -513,7 +542,8 @@ impl TextEdit {
                 let within = preedit
                     .cursor
                     .as_ref()
-                    .map_or(preedit.text.len(), |cursor| cursor.end);
+                    .filter(|cursor| cursor.is_empty())
+                    .map_or(preedit.text.len(), |cursor| cursor.start);
                 Caret::before(self.selection.caret.index + within)
             }
             None => self.selection.caret,

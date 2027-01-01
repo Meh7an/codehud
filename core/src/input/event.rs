@@ -65,6 +65,15 @@ pub enum InputEvent {
     Key(KeyInput),
     /// Text from an input method, such as a finished composition.
     Text(String),
+    /// What an input method is composing, shown at the caret until it arrives as
+    /// [`InputEvent::Text`]; empty text ends the composition.
+    Preedit {
+        /// The text being composed.
+        text: String,
+        /// The byte range the input method selects in `text`: its caret when empty, the part
+        /// being converted otherwise; `None` hides the caret.
+        cursor: Option<(usize, usize)>,
+    },
 }
 
 const XINPUT_BUTTONS: [(u32, PadButton); 14] = [

@@ -1,19 +1,16 @@
-use std::{
-    any::Any,
-    time::{Duration, Instant},
-};
+use std::{any::Any, time::Instant};
 
 use accesskit::{Action, Node, NodeId, Role};
 use codehud_core::theme::TypeStyle;
 use codehud_render::{
     Align, Color, Fill, Icon, Layer, MeasureText, Outline, Point, Rect, Scene, Shape, Size,
-    TextBlock, Transform, Transition,
+    TextBlock, Transform,
 };
 
-use super::{cursor_outline, icon, line, measure_line};
+use super::{cursor_outline, icon, line, measure_line, scroll_bar::ScrollBar};
 use crate::{
     control::{Control, Nudge, Outcome, Paint, access_rect, contains},
-    input::{Device, Direction},
+    input::{Click, Device, Direction},
     look::Look,
     state::{Status, Visual},
 };
@@ -97,19 +94,8 @@ pub struct ChangePreview {
     note_height: f32,
     content: Size,
     scroll: Point,
-    bar: Bar,
-    linger: Duration,
-    linger_until: Option<Instant>,
+    bar: ScrollBar,
     grab_offset: Option<f32>,
-    fade: Transition,
-}
-
-/// The scroll bar's sizes (`size.scrollbar.*`, D095).
-#[derive(Debug, Clone, Copy, Default)]
-struct Bar {
-    width: f32,
-    inset: f32,
-    min_length: f32,
 }
 
 impl ChangePreview {
@@ -130,11 +116,8 @@ impl ChangePreview {
             note_height: 0.0,
             content: Size::default(),
             scroll: Point::default(),
-            bar: Bar::default(),
-            linger: Duration::ZERO,
-            linger_until: None,
+            bar: ScrollBar::new(Instant::now()),
             grab_offset: None,
-            fade: Transition::at_rest(0.0, Instant::now()),
         }
     }
 
@@ -194,7 +177,7 @@ impl ChangePreview {
             return false;
         }
         self.scroll = to;
-        self.linger_until = Some(now + self.linger);
+        self.bar.scrolled(now);
         true
     }
 
@@ -203,19 +186,14 @@ impl ChangePreview {
         if !self.scrolls() {
             return None;
         }
-        let bar = self.bar;
-        let track = Rect::new(
-            self.rect.x + self.rect.width - bar.inset - bar.width,
-            self.view.y + bar.inset,
-            bar.width,
-            (self.view.height - 2.0 * bar.inset).max(0.0),
-        );
-        let length = (track.height * self.view.height / self.content.height)
-            .max(bar.min_length)
-            .min(track.height);
-        let travel = track.height - length;
-        let top = track.y + travel * self.scroll.y / self.max_scroll().y;
-        Some((track, Rect::new(track.x, top, track.width, length)))
+        self.bar.rects(
+            self.rect.x + self.rect.width,
+            self.view.y,
+            self.view.height,
+            self.content.height,
+            self.scroll.y,
+            self.max_scroll().y,
+        )
     }
 
     /// The width a note may wrap at, after its icon.
@@ -298,12 +276,7 @@ impl Control for ChangePreview {
         let gap = tokens.space.stack.xs;
         let style = Self::diff_style(look);
         self.rect = rect;
-        self.linger = tokens.timing.scrollbar_linger;
-        self.bar = Bar {
-            width: tokens.size.scrollbar.width,
-            inset: tokens.size.scrollbar.inset,
-            min_length: tokens.size.scrollbar.min_length,
-        };
+        self.bar.set_look(look);
         self.line_height = measure_line(text, "+", style).height;
         let (header, backup, note) = self.frame_heights(look, text, rect.width);
         self.header_height = header;
@@ -382,7 +355,8 @@ impl Control for ChangePreview {
         Some(Outcome::Unchanged)
     }
 
-    fn grab(&mut self, _part: usize, point: Point, now: Instant) -> Option<Outcome> {
+    fn grab(&mut self, _part: usize, click: Click, now: Instant) -> Option<Outcome> {
+        let point = click.at;
         let (_, thumb) = self.bar_rects()?;
         let zone = Rect::new(
             self.view.x + self.view.width,
@@ -427,27 +401,17 @@ impl Control for ChangePreview {
     }
 
     fn sync(&mut self, look: &Look, visuals: &[Visual], now: Instant) {
-        if self.linger_until.is_some_and(|until| now >= until) {
-            self.linger_until = None;
-        }
         let visual = visuals.first().copied().unwrap_or_default();
-        let shown = self.scrolls()
-            && (visual.pointer_over
-                || visual.focused
-                || self.linger_until.is_some()
-                || self.grab_offset.is_some());
-        let target = if shown { 1.0 } else { 0.0 };
-        if (self.fade.target() - target).abs() > f32::EPSILON {
-            self.fade = self.fade.retarget(target, look.effects, now);
-        }
+        let wanted = visual.pointer_over || visual.focused || self.grab_offset.is_some();
+        self.bar.sync(look, self.scrolls(), wanted, now);
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.linger_until
+        self.bar.deadline()
     }
 
     fn animating(&self, now: Instant) -> bool {
-        !self.fade.is_done(now)
+        self.bar.animating(now)
     }
 
     fn paint(&self, scene: &mut Scene, paint: &Paint<'_>) {
@@ -509,26 +473,7 @@ impl Control for ChangePreview {
                 });
                 top += self.backup_height + gap;
             }
-            let opacity = self.fade.value(paint.now).clamp(0.0, 1.0);
-            if let Some((track, thumb)) = self.bar_rects().filter(|_| opacity > 0.001) {
-                let mut bar = Scene::new();
-                bar.push(
-                    Shape::new(
-                        thumb,
-                        Outline::Rounded {
-                            radius: tokens.radius.full,
-                        },
-                    )
-                    .fill(Fill::Solid(Color::token(colors.fg.subtle))),
-                );
-                scene.push(Layer {
-                    bounds: track,
-                    scene: bar,
-                    transform: Transform::IDENTITY,
-                    opacity,
-                    raster_scale: 1.0,
-                });
-            }
+            self.bar.paint(scene, self.bar_rects(), look, paint.now);
         }
         if let Some(note) = self.note.as_deref().filter(|_| self.shows_note()) {
             let (glyph, color) = if self.status == Status::Done {

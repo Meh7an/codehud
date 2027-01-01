@@ -8,7 +8,7 @@ use codehud_render::{
 use super::{centered_top, cursor_outline, line, measure_line};
 use crate::{
     control::{Control, Nudge, Outcome, Paint, access_rect, outline_reach, scaled},
-    input::{Device, Direction},
+    input::{Click, Device, Direction},
     look::Look,
     state::Status,
 };
@@ -178,8 +178,8 @@ impl Control for Slider {
         Some(self.change(value))
     }
 
-    fn grab(&mut self, _part: usize, point: Point, _now: Instant) -> Option<Outcome> {
-        Some(self.seek(point.x))
+    fn grab(&mut self, _part: usize, click: Click, _now: Instant) -> Option<Outcome> {
+        Some(self.seek(click.at.x))
     }
 
     fn drag(&mut self, point: Point, _now: Instant) -> Outcome {

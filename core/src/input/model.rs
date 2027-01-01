@@ -253,6 +253,7 @@ impl InputModel {
                     self.emit(Intent::Text(text));
                 }
             }
+            InputEvent::Preedit { .. } => {}
         }
     }
 
