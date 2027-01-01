@@ -24,6 +24,13 @@ use codehud_render::{
 };
 use support::check;
 
+/// Starts control `id`'s working spinner at `start`: a control that is born working (the step
+/// check) counts its turn from when it was added, which differs from machine to machine.
+fn start_working(kit: &mut Kit, id: Id, start: Instant) {
+    kit.set_status(id, Status::Ready, start);
+    kit.set_status(id, Status::Working, start);
+}
+
 /// Physical px per logical px: a Retina display.
 const SCALE: f32 = 2.0;
 /// Cells per row.
@@ -935,6 +942,7 @@ fn game_cell(sheet: &mut Sheet, row: GameRow, status: Status, input: Input, pane
             lines.push((text::games_step_where("Hades"), muted, height, Column::Full));
             height += line + gap;
             let check = kit.add(StepCheck::new(text::games_check_waiting("Hades")));
+            start_working(&mut kit, check, start);
             placed.push((check, height, Column::Full));
             height += kit.measure(check, &mut sheet.renderer).height;
         }
@@ -1164,6 +1172,7 @@ fn game_parts(theme: Theme, name: &str) {
         let mut kit = sheet.kit();
         let origin = sheet.origin();
         let id = kit.add(StepCheck::new(message));
+        start_working(&mut kit, id, start);
         kit.set_status(id, status, start);
         let size = kit.measure(id, &mut sheet.renderer);
         kit.place(
