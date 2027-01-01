@@ -300,6 +300,8 @@
   --size-control-compact: 28px;
   --size-control-default: 32px;
   --size-control-couch: 48px;
+  --size-window-height: 600px;
+  --size-window-settings-min-height: 340px;
   --size-window-settings-min-width: 720px;
   --size-window-setup-width: 560px;
   --size-switch-width: 40px;
@@ -433,6 +435,9 @@
 
   /* scale */
   --scale-couch: 1.5;
+  --scale-hud-size-min: 100;
+  --scale-hud-size-max: 150;
+  --scale-hud-size-step: 10;
 
   /* spring motion.spring.spatial: dampingRatio=0.75 stiffness=438.65 mass=1 response=0.3 overshoot=0.0284 cssLinear=linear(0, 0.0063 1.45%, 0.0263 3.05%, 0.0595 4.75%, 0.1065 6.6%, 0.2105 9.95%, 0.5563 20.05%, 0.6552 23.35%, 0.7391 26.55%, 0.8083 29.65%, 0.8658 32.75%, 0.9137 35.95%, 0.9524 39.3%, 0.9829 42.9%, 1.0053 46.8%, 1.0197 51.05%, 1.0271 55.85%, 1.0269 63.8%, 1) */
   /* spring motion.spring.effects: dampingRatio=1 stiffness=438.65 mass=1 response=0.3 overshoot=0 */
