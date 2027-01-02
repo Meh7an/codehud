@@ -3,8 +3,9 @@
 //! window has passed and streams sessions to the interface; bringing a chat's terminal forward;
 //! the installer that connects it to Claude Code; game detection behind a platform trait, with
 //! the overlay policy applied to every running game; the corner window's platform trait and its
-//! rules, in [`corner`]; the tray's icon and menu, in [`tray`]; and the files it reads: the settings, the games list, the stores' files
-//! and the built-in anti-cheat and not-a-game lists.
+//! rules, in [`corner`]; the tray's icon and menu, in [`tray`]; the HUD at rest's badge counts
+//! and ticker schedule, in [`rest`]; and the files it reads: the settings, the games list, the
+//! stores' files and the built-in anti-cheat and not-a-game lists.
 
 mod agents;
 mod answers;
@@ -20,6 +21,7 @@ mod games;
 mod input;
 mod installer;
 mod keys;
+pub mod rest;
 mod sessions;
 mod settings;
 mod terminal;
@@ -30,6 +32,7 @@ pub mod tray;
 pub use agents::{AgentEntry, AgentStatus, parse_agents, parse_version};
 pub use answers::{AnswerProblem, DEADLINE_MARGIN, UndoQueue, hook_output};
 pub use anti_cheat::{AntiCheatList, Product};
+pub use codehud_shared as shared;
 pub use codehud_theme as theme;
 pub use config::{ConfigFile, Document, LoadNotice, Loaded, Migration, config_dir};
 pub use controls::{Action, KeyChord, PadBinding, PadButton};

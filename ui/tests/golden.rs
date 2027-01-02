@@ -1,8 +1,10 @@
 //! Golden images of the Settings and Setup windows in the light and dark themes, as
 //! `design/screens/windows.html` draws them: General and Accessibility at the size Settings
 //! opens at, General at Settings' smallest height scrolled to its end with its bar showing, and
-//! Setup's first step. The references are this renderer's images, checked side by side with
-//! the windows page.
+//! Setup's first step; and the HUD at rest in the dark HUD theme as `design/screens/hud.html`
+//! draws it: a chat that needs you, summoned with no chats, and the connection lost in the
+//! top-left corner. The references are this renderer's images, checked side by side with the
+//! windows and HUD pages.
 
 #[path = "../../render/tests/support/golden.rs"]
 mod support;
@@ -13,14 +15,19 @@ use std::{
 };
 
 use codehud_core::{
-    Settings,
+    Corner, Settings,
+    shared::{
+        ChoiceOption, ChoiceQuestion, ConnectionStatus, Event, Question, QuestionId, QuestionKind,
+        Session, SessionId, SessionState,
+    },
     theme::{DesignId, Theme, text, tokens},
 };
-use codehud_kit::{Button, ButtonKind, Look, PointerEvent, Status, Text, TextKind};
+use codehud_kit::{Button, ButtonKind, HudPlate, Look, PointerEvent, Status, Text, TextKind};
 use codehud_render::{
-    Color, Frame, Gpu, Icon, Motion, OffscreenTarget, Point, Renderer, Scene, Size, TextOptions,
+    Color, Fill, Frame, Gpu, Icon, Motion, OffscreenTarget, Outline, Point, Rect, Renderer, Scene,
+    Shape, Size, TextOptions,
 };
-use codehud_ui::{Section, SettingsWindow, SetupWindow, SystemLook};
+use codehud_ui::{RestHud, Section, SettingsWindow, SetupWindow, SystemLook};
 use support::check;
 
 /// Physical px per logical px: a Retina display.
@@ -143,6 +150,125 @@ fn setup_found(theme: Theme) {
     let mut scene = Scene::new();
     window.paint(&mut scene, start + AFTER);
     canvas.draw(&format!("setup-{}", theme_name(theme)), size, &scene);
+}
+
+/// A sample chat in `folder`, as hud.html's frames name them.
+fn chat(folder: &str, state: SessionState, questions: Vec<Question>) -> Event {
+    Event::SessionChanged {
+        session: Session {
+            id: SessionId::new(folder),
+            cwd: format!("/Users/sam/work/{folder}").into(),
+            name: None,
+            pid: None,
+            relayed: false,
+            state,
+            questions,
+        },
+    }
+}
+
+/// hud.html's sample question, asked as a choice.
+fn store_question() -> Question {
+    Question {
+        id: QuestionId::new(1),
+        agent_type: None,
+        kind: QuestionKind::Choice {
+            questions: vec![ChoiceQuestion {
+                question: text::card_question().to_owned(),
+                header: "Store".to_owned(),
+                options: vec![ChoiceOption {
+                    label: "Redis".to_owned(),
+                    description: String::new(),
+                }],
+                multi_select: false,
+            }],
+        },
+    }
+}
+
+/// The HUD at rest in `corner` over the spec pages' dark game cell (`color.neutral.875`),
+/// after `events` and the HUD summoned or not, drawn once the ticker has slid out.
+fn rest(name: &str, corner: Corner, summoned: bool, events: &[Event]) {
+    let _turn = GPU_TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut canvas = Canvas::new(Theme::Dark);
+    let start = Instant::now();
+    let tokens = tokens(Theme::Dark, DesignId::DEFAULT);
+    let mut settings = Settings::default();
+    settings.general.corner = Some(corner);
+    let mut hud = RestHud::new(
+        Look::new(tokens, Motion::Full),
+        HudPlate::new(DesignId::DEFAULT, true),
+        &settings,
+        &mut canvas.renderer,
+    );
+    for event in events {
+        hud.event(event, &mut canvas.renderer, start);
+    }
+    hud.set_summoned(summoned, &mut canvas.renderer, start);
+    hud.tick(&mut canvas.renderer, start + AFTER);
+    let size = hud.size();
+    let mut scene = Scene::new();
+    scene.push(
+        Shape::new(
+            Rect::new(0.0, 0.0, size.width, size.height),
+            Outline::Rounded { radius: 0.0 },
+        )
+        .fill(Fill::Solid(Color::token(tokens.color.neutral._875))),
+    );
+    hud.paint(&mut scene, start + AFTER);
+    canvas.draw(name, size, &scene);
+}
+
+#[test]
+fn test_rest_with_a_chat_that_needs_you_matches_its_golden_image() {
+    let events = [
+        chat(
+            "api-server",
+            SessionState::NeedsAnswer,
+            vec![store_question()],
+        ),
+        chat("web-app", SessionState::Running, Vec::new()),
+        chat("cli", SessionState::Running, Vec::new()),
+        chat(
+            "docs",
+            SessionState::Done,
+            vec![Question {
+                id: QuestionId::new(2),
+                agent_type: None,
+                kind: QuestionKind::EndOfTurn {
+                    result: Some("Updated the guide.".to_owned()),
+                },
+            }],
+        ),
+    ];
+    rest("rest-needs-dark", Corner::BottomRight, false, &events);
+}
+
+#[test]
+fn test_rest_summoned_with_no_chats_matches_its_golden_image() {
+    rest("rest-empty-dark", Corner::BottomRight, true, &[]);
+}
+
+#[test]
+fn test_rest_with_the_connection_lost_in_the_top_left_matches_its_golden_image() {
+    let events = [
+        Event::Connection {
+            status: ConnectionStatus::Lost,
+        },
+        chat(
+            "api-server",
+            SessionState::NeedsAnswer,
+            vec![store_question()],
+        ),
+        chat("web-app", SessionState::Running, Vec::new()),
+        chat("cli", SessionState::Running, Vec::new()),
+    ];
+    rest(
+        "rest-offline-top-left-dark",
+        Corner::TopLeft,
+        false,
+        &events,
+    );
 }
 
 #[test]

@@ -13,14 +13,17 @@ use std::{
 };
 
 use codehud_core::{
-    ControllerFamily, DeviceId, InputEvent, Key, KeyInput, Modifiers, PadButton,
+    ControllerFamily, Density, DeviceId, InputEvent, Key, KeyInput, Modifiers, PadButton,
+    rest::{BadgeCounts, LineKind, TickerLine},
+    shared::{QuestionId, SessionId},
     theme::{DESIGNS, DesignId, Theme, Tokens, text, tokens},
 };
 use codehud_kit::{
-    BindingPart, Button, ButtonKind, ChangePreview, Chip, Click, Composer, Control, CopyField,
-    DesignTile, Device, DiffLine, Event, GameChip, GameIcon, GameIconView, GameRow, GameState, Id,
-    Kit, Lines, Look, Mic, PointerEvent, RemapField, Segmented, Select, SetupSteps, SidebarItem,
-    Slider, Status, StatusBanner, StepCheck, Switch, TextField,
+    Badge, BindingPart, Button, ButtonKind, ChangePreview, Chip, Click, Composer, Control,
+    CopyField, DesignTile, Device, DiffLine, EmptyCard, Event, GameChip, GameIcon, GameIconView,
+    GameRow, GameState, HudPlate, Id, Kit, Lines, Look, Mic, PointerEvent, RemapField, Segmented,
+    Select, SetupSteps, SidebarItem, Slider, Status, StatusBanner, StepCheck, Switch, TextField,
+    Ticker,
 };
 use codehud_render::{
     Align, BoxShadow, Color, Fill, Frame, Gpu, Icon, Layer, MeasureText, Motion, OffscreenTarget,
@@ -1546,9 +1549,99 @@ fn test_golden_composers() {
     composers(Theme::Dark, "composer-dark");
 }
 
+/// The HUD at rest's parts (D119-D125) over the sheet's dark HUD cell: the badge with no chats,
+/// with chats and with the offline mark; the ticker's needs-you, terminal, done and offline
+/// lines and one too long for its cell; the empty card at Comfortable and at Compact.
+fn rest_parts(theme: Theme, name: &str) {
+    let mut sheet = Sheet::new(theme, Size::new(520.0, 136.0));
+    let start = sheet.start;
+    let plate = HudPlate::new(DesignId::DEFAULT, true);
+    let look = Look::new(sheet.tokens, Motion::Full);
+    let badges = [
+        (BadgeCounts::default(), false),
+        (
+            BadgeCounts {
+                needs: 1,
+                running: 2,
+                done: 1,
+            },
+            false,
+        ),
+        (
+            BadgeCounts {
+                needs: 1,
+                running: 2,
+                done: 0,
+            },
+            true,
+        ),
+    ];
+    for (counts, lost) in badges {
+        let origin = sheet.origin();
+        hud_cell(&mut sheet);
+        let mut kit = sheet.kit();
+        let mut badge = Badge::new(plate);
+        badge.set_counts(counts);
+        badge.set_lost(lost);
+        let id = kit.add(badge);
+        sheet.place(&mut kit, id, origin);
+        sheet.finish(&[&kit]);
+    }
+    let asked = || LineKind::Needs {
+        session: SessionId::new("api-server"),
+        question: QuestionId::new(1),
+    };
+    let long = "pnpm add jose @types/node typescript vite vitest eslint prettier zod";
+    let lines = [
+        (
+            asked(),
+            text::ticker_needs("api-server", "Which store should the rate limiter use?"),
+        ),
+        (asked(), text::ticker_terminal("web-app")),
+        (
+            LineKind::Done {
+                session: SessionId::new("docs"),
+            },
+            text::ticker_done("docs"),
+        ),
+        (LineKind::Offline, text::ticker_offline().to_owned()),
+        (
+            asked(),
+            text::ticker_needs("api-server", &text::permission_question(long)),
+        ),
+    ];
+    for (kind, words) in lines {
+        let origin = sheet.origin();
+        hud_cell(&mut sheet);
+        let mut kit = sheet.kit();
+        let mut ticker = Ticker::new(plate);
+        ticker.show(TickerLine { kind, text: words }, &look, start);
+        let id = kit.add(ticker);
+        let size = kit.measure(id, &mut sheet.renderer);
+        let width = size.width.min(sheet.cell.width - 2.0 * PAD);
+        let rect = Rect::new(origin.x, origin.y, width, size.height);
+        kit.place(id, rect, &mut sheet.renderer);
+        sheet.finish(&[&kit]);
+    }
+    for density in [Density::Comfortable, Density::Compact] {
+        let origin = sheet.origin();
+        hud_cell(&mut sheet);
+        let mut kit = sheet.kit();
+        let id = kit.add(EmptyCard::new(plate, density));
+        sheet.place(&mut kit, id, origin);
+        sheet.finish(&[&kit]);
+    }
+    sheet.draw(name);
+}
+
 #[test]
 fn test_golden_chips() {
     chips(Theme::Dark, "chip-dark");
+}
+
+#[test]
+fn test_golden_rest_parts() {
+    rest_parts(Theme::Dark, "rest-parts-dark");
 }
 
 #[test]

@@ -20,10 +20,10 @@ mod state;
 pub use accesskit;
 pub use control::{Control, Editing, Nudge, Outcome, Paint};
 pub use controls::{
-    BindingPart, Button, ButtonKind, Captured, ChangePreview, Chip, Composer, CopyField,
-    DesignTile, DiffKind, DiffLine, Divider, Format, GameChip, GameIcon, GameIconView, GameRow,
-    GameState, Mic, RemapField, Segmented, Select, SetupSteps, SidebarItem, Slider, StatusBanner,
-    StepCheck, Switch, Text, TextField, TextKind,
+    Badge, BindingPart, Button, ButtonKind, Captured, ChangePreview, Chip, Composer, CopyField,
+    DesignTile, DiffKind, DiffLine, Divider, EmptyCard, Format, GameChip, GameIcon, GameIconView,
+    GameRow, GameState, HudPlate, Mic, RemapField, Segmented, Select, SetupSteps, SidebarItem,
+    Slider, StatusBanner, StepCheck, Switch, Text, TextField, TextKind, Ticker,
 };
 pub use editing::{Clipboard, Lines, MemoryClipboard, Movement, Reach, TextEdit};
 pub use input::{Click, Device, Direction, PointerEvent};

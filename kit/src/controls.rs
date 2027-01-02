@@ -1,5 +1,6 @@
 //! The window controls, each drawn as the component sheet draws it.
 
+mod badge;
 mod banner;
 mod button;
 mod check;
@@ -7,8 +8,10 @@ mod chip;
 mod composer;
 mod copy;
 mod divider;
+mod empty_card;
 mod field;
 mod game;
+mod hud_plate;
 mod preview;
 mod remap;
 mod scroll_bar;
@@ -19,6 +22,7 @@ mod slider;
 mod steps;
 mod switch;
 mod text;
+mod ticker;
 mod tile;
 
 use codehud_core::theme::{IconWeight, TypeStyle};
@@ -26,6 +30,7 @@ use codehud_render::{
     Align, Color, Icon, IconRun, Layer, MeasureText, Point, Rect, Scene, Size, TextBlock, Transform,
 };
 
+pub use badge::Badge;
 pub use banner::StatusBanner;
 pub use button::{Button, ButtonKind};
 pub use check::StepCheck;
@@ -33,8 +38,10 @@ pub use chip::Chip;
 pub use composer::{Composer, Mic};
 pub use copy::CopyField;
 pub use divider::Divider;
+pub use empty_card::EmptyCard;
 pub use field::TextField;
 pub use game::{GameChip, GameIcon, GameIconView, GameRow, GameState};
+pub use hud_plate::HudPlate;
 pub use preview::{ChangePreview, DiffKind, DiffLine};
 pub use remap::{BindingPart, Captured, RemapField};
 pub(crate) use scroll_bar::ScrollBar;
@@ -45,6 +52,7 @@ pub use slider::{Format, Slider};
 pub use steps::SetupSteps;
 pub use switch::Switch;
 pub use text::{Text, TextKind};
+pub use ticker::Ticker;
 pub use tile::DesignTile;
 
 use crate::{control::outline, look::Look, state::Visual};
