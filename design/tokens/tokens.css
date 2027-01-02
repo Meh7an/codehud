@@ -174,6 +174,7 @@
   --space-gap-lg: var(--dimension-16);
   --space-gap-xl: var(--dimension-24);
   --space-layout-screen-edge: var(--dimension-24);
+  --space-layout-badge-gap: var(--space-gap-lg);
   --space-layout-window-margin: var(--dimension-32);
   --space-layout-sidebar-width: 220px;
 
@@ -220,6 +221,12 @@
   --type-code-md-font-weight: var(--font-weight-regular);
   --type-code-md-line-height: 1.45;
   --type-code-md-letter-spacing: 0px;
+  --type-count-md: var(--font-weight-semibold) var(--font-size-200)/1 var(--font-family-text);
+  --type-count-md-font-family: var(--font-family-text);
+  --type-count-md-font-size: var(--font-size-200);
+  --type-count-md-font-weight: var(--font-weight-semibold);
+  --type-count-md-line-height: 1;
+  --type-count-md-letter-spacing: 0px;
 
   /* motion */
   --motion-spring-spatial: 382ms;
@@ -230,6 +237,7 @@
   --motion-aim-scale: 1.3;
   --motion-jelly: 1;
   --motion-calm-after: 10000ms;
+  --motion-ticker-slide: var(--size-badge-height);
   --motion-control-aim-scale: 1.04;
   --motion-control-press-scale: 0.96;
   --motion-control-thumb-press-scale: 1.15;
@@ -322,6 +330,9 @@
   --size-caret-width: 2px;
   --size-caret-height: 1.2;
   --size-composer-max-lines: 5;
+  --size-badge-height: 40px;
+  --size-empty-card-width: 340px;
+  --size-ticker-max-width: 640px;
   --size-game-row-width: 400px;
   --size-game-row-min-height: 48px;
   --size-choice-card-width: 180px;
