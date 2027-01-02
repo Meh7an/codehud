@@ -3,8 +3,10 @@
 //! runs Claude Code inside CodeHUD's relay, so the app can type free-text replies and send Esc;
 //! `codehud dev` is a console for answering chats before the HUD exists; `codehud corner` shows
 //! the corner window with a stand-in plate; `codehud composer [window|panel]` shows the Other
-//! composer for typing, input method and screen reader checks; `codehud login` turns starting
-//! at login on or off from inside an app bundle; `codehud --version` prints the version.
+//! composer for typing, input method and screen reader checks; `codehud settings` and
+//! `codehud setup` open the Settings window or Setup's frame on their own; `codehud login`
+//! turns starting at login on or off from inside an app bundle; `codehud --version` prints the
+//! version.
 
 #[cfg(target_os = "macos")]
 mod composer;
@@ -18,6 +20,8 @@ mod hud;
 mod login;
 #[cfg(unix)]
 mod relay;
+#[cfg(target_os = "macos")]
+mod window_host;
 
 use std::{env, ffi::OsString, process::ExitCode};
 
@@ -29,6 +33,8 @@ fn main() -> anyhow::Result<ExitCode> {
         Some("dev") => dev(),
         Some("corner") => corner(),
         Some("composer") => composer(&args.collect::<Vec<_>>()),
+        Some("settings") => window(Window::Settings),
+        Some("setup") => window(Window::Setup),
         Some("login") => login(&args.collect::<Vec<_>>()),
         Some("--version") => {
             println!("codehud {}", env!("CARGO_PKG_VERSION"));
@@ -81,6 +87,27 @@ fn composer(args: &[OsString]) -> anyhow::Result<ExitCode> {
 #[cfg(not(target_os = "macos"))]
 fn composer(_args: &[OsString]) -> anyhow::Result<ExitCode> {
     anyhow::bail!("codehud composer runs only on macOS until the Windows and Linux platform layers")
+}
+
+/// A window the dev commands open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Window {
+    Settings,
+    Setup,
+}
+
+#[cfg(target_os = "macos")]
+fn window(which: Window) -> anyhow::Result<ExitCode> {
+    window_host::run(match which {
+        Window::Settings => window_host::Which::Settings,
+        Window::Setup => window_host::Which::Setup,
+    })
+}
+
+/// The Setup and Settings windows come to Windows with M6.1 and to Linux with M7.1.
+#[cfg(not(target_os = "macos"))]
+fn window(_which: Window) -> anyhow::Result<ExitCode> {
+    anyhow::bail!("codehud settings and setup run only on macOS until the Windows and Linux hosts")
 }
 
 #[cfg(unix)]

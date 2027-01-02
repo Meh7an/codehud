@@ -103,6 +103,17 @@ pub(crate) fn system_look(glass: bool) -> SystemLook {
     }
 }
 
+/// What the system says about how windows look: `dark` as winit reads the app's appearance,
+/// and the increase contrast and reduce motion settings.
+pub(crate) fn window_look(dark: bool) -> codehud_ui::SystemLook {
+    let workspace = NSWorkspace::sharedWorkspace();
+    codehud_ui::SystemLook {
+        dark,
+        increase_contrast: workspace.accessibilityDisplayShouldIncreaseContrast(),
+        reduce_motion: workspace.accessibilityDisplayShouldReduceMotion(),
+    }
+}
+
 /// The frontmost app's process and name.
 pub(crate) fn frontmost() -> Option<(u32, String)> {
     NSWorkspace::sharedWorkspace()

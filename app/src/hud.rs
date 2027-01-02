@@ -1,6 +1,7 @@
 //! The app on macOS, until the HUD itself exists (M5.1): the sessions engine, the tray icon, the
 //! controller read in the background, the keyboard summon, game detection, and the corner window
-//! with the renderer's plate, shown while the HUD is open. The input model aims over a ring of the
+//! with the renderer's plate, shown while the HUD is open, and the Settings window the tray opens,
+//! saving what it changes and applying it at once. The input model aims over a ring of the
 //! current chats; every intent goes to the log, and a pick on a chat brings its terminal forward.
 
 mod app;
@@ -41,6 +42,14 @@ enum UserEvent {
     Signal(Signal),
     /// An app started or quit.
     Games,
+    /// An assistive technology spoke to the Setup or Settings window.
+    Access(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Access(event)
+    }
 }
 
 /// Runs the app until Quit.

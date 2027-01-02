@@ -6,7 +6,7 @@
 
 mod app;
 mod clipboard;
-mod input;
+pub(crate) mod input;
 
 use std::{
     ffi::OsString,

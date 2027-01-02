@@ -14,6 +14,7 @@ use codehud_core::{
 };
 use codehud_render::FrameStatus;
 use codehud_shared::{ConnectionStatus, Event, GamePolicy, Session, SessionId, SessionState};
+use codehud_ui::Section;
 use objc2::{MainThreadMarker, rc::Retained};
 use winit::{
     application::ApplicationHandler,
@@ -31,11 +32,14 @@ use super::{
     shortcut::Shortcut,
     tray::Tray,
 };
-use crate::corner::{
-    layout,
-    plate::{self, PlateView},
-    watch::{self, Signal, Watcher},
-    window::MacCornerWindow,
+use crate::{
+    corner::{
+        layout,
+        plate::{self, PlateView},
+        watch::{self, Signal, Watcher},
+        window::MacCornerWindow,
+    },
+    window_host::WindowHost,
 };
 
 /// The files the app saves when the tray changes something.
@@ -73,6 +77,7 @@ pub(crate) struct HudApp {
     games: Option<GamesList>,
     proxy: EventLoopProxy<UserEvent>,
     open: Option<Open>,
+    windows: WindowHost<UserEvent>,
     engine: Option<EngineThread>,
     model: InputModel,
     sessions: Vec<Session>,
@@ -100,6 +105,8 @@ impl HudApp {
             InputConfig::default(),
             Bindings::from_controls(&settings.controls),
         );
+        let window_log = Arc::clone(&log);
+        let windows = WindowHost::new(proxy.clone(), move |line| window_log.line(line));
         Self {
             log,
             files,
@@ -107,6 +114,7 @@ impl HudApp {
             games: Some(games),
             proxy,
             open: None,
+            windows,
             engine: None,
             model,
             sessions: Vec::new(),
@@ -501,15 +509,23 @@ impl HudApp {
 
     fn tray_action(&mut self, event_loop: &ActiveEventLoop, action: TrayAction) {
         match action {
-            TrayAction::OpenSettings | TrayAction::GameSettings => self.log.line(format_args!(
-                "{action:?}: the Settings window comes with M4.4"
-            )),
+            TrayAction::OpenSettings | TrayAction::GameSettings => {
+                let section = (action == TrayAction::GameSettings).then_some(Section::Games);
+                if let Err(error) = self
+                    .windows
+                    .open_settings(event_loop, &self.settings, section)
+                {
+                    self.log
+                        .line(format_args!("Settings not opened: {error:#}"));
+                }
+            }
             TrayAction::QuietMode => {
                 let quiet = !self.settings.general.quiet_mode();
                 self.settings.general.quiet_mode = Some(quiet);
                 self.save_settings();
                 self.log.line(format_args!("quiet mode {quiet}"));
                 self.refresh_menu();
+                self.windows.set_settings(&self.settings);
             }
             TrayAction::ShowInside => self.toggle_inside(),
             TrayAction::Quit => {
@@ -557,6 +573,22 @@ impl HudApp {
         }
     }
 
+    /// Takes `settings` from the Settings window: saved, and applied to the corner window and
+    /// the tray at once.
+    fn settings_changed(&mut self, settings: Settings) {
+        self.settings = settings;
+        self.save_settings();
+        self.log.line(format_args!(
+            "settings changed: {:?}; {:?}",
+            self.settings.general, self.settings.accessibility
+        ));
+        self.apply_look();
+        self.refresh_menu();
+        if let Some(open) = &self.open {
+            open.corner.request_redraw();
+        }
+    }
+
     fn signal(&mut self, signal: Signal) {
         match signal {
             Signal::Displays => {
@@ -564,7 +596,10 @@ impl HudApp {
                     open.corner.displays_changed();
                 }
             }
-            Signal::SystemLook => self.apply_look(),
+            Signal::SystemLook => {
+                self.apply_look();
+                self.windows.system_changed();
+            }
             Signal::Front => {
                 let front = watch::frontmost();
                 if front != self.front_app {
@@ -664,10 +699,23 @@ impl ApplicationHandler<UserEvent> for HudApp {
             UserEvent::Tray(action) => self.tray_action(event_loop, action),
             UserEvent::Signal(signal) => self.signal(signal),
             UserEvent::Games => self.pump_games(),
+            UserEvent::Access(event) => {
+                if let Some(settings) = self.windows.access_event(event) {
+                    self.settings_changed(settings);
+                }
+            }
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.windows.owns(id) {
+            match self.windows.window_event(id, &event) {
+                Ok(Some(settings)) => self.settings_changed(settings),
+                Ok(None) => {}
+                Err(error) => self.log.line(format_args!("window: {error:#}")),
+            }
+            return;
+        }
         match event {
             WindowEvent::RedrawRequested => {
                 if let Err(error) = self.redraw() {
@@ -690,11 +738,15 @@ impl ApplicationHandler<UserEvent> for HudApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        event_loop.set_control_flow(
-            self.model
-                .next_deadline()
-                .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
-        );
+        let (windows, saved) = self.windows.tick(Instant::now());
+        if let Some(settings) = saved {
+            self.settings_changed(settings);
+        }
+        let next = [self.model.next_deadline(), windows]
+            .into_iter()
+            .flatten()
+            .min();
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {

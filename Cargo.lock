@@ -399,6 +399,7 @@ dependencies = [
  "codehud-kit",
  "codehud-render",
  "codehud-shared",
+ "codehud-ui",
  "crossterm",
  "global-hotkey",
  "objc2 0.6.5",

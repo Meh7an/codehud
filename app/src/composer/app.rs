@@ -14,7 +14,7 @@ use objc2::MainThreadMarker;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize},
-    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
     window::{Window, WindowId},
 };
@@ -432,16 +432,7 @@ impl ComposerApp {
                 (open.kit.pointer(pointer, now), true)
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => {
-                        let line = tokens().type_.body.md.size * tokens().type_.body.md.line_height;
-                        (-x * line, -y * line)
-                    }
-                    MouseScrollDelta::PixelDelta(pixels) => {
-                        let logical = pixels.to_logical::<f32>(scale);
-                        (-logical.x, -logical.y)
-                    }
-                };
+                let (dx, dy) = input::wheel(*delta, scale, tokens());
                 let wheel = PointerEvent::Wheel {
                     at: self.pointer,
                     dx,

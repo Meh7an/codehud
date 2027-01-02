@@ -1,18 +1,18 @@
 use std::time::{Duration, Instant};
 
-use codehud_core::{InputEvent, Key, KeyInput, Modifiers};
+use codehud_core::{InputEvent, Key, KeyInput, Modifiers, theme::Tokens};
 use codehud_kit::Click;
 use codehud_render::Point;
 use objc2_app_kit::NSEvent;
 use winit::{
-    event::{ElementState, Ime, KeyEvent},
+    event::{ElementState, Ime, KeyEvent, MouseScrollDelta},
     keyboard::{ModifiersState, PhysicalKey},
 };
 
 /// Turns winit's keys, input method events and clicks into the kit's input, keeping the
 /// modifiers held and the run of clicks.
 #[derive(Debug)]
-pub(super) struct Translator {
+pub(crate) struct Translator {
     modifiers: Modifiers,
     double_click: Duration,
     last_click: Option<(Instant, u32)>,
@@ -20,7 +20,7 @@ pub(super) struct Translator {
 
 impl Translator {
     /// A translator counting clicks by the system's double-click time.
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             modifiers: Modifiers::default(),
             double_click: Duration::from_secs_f64(NSEvent::doubleClickInterval().max(0.0)),
@@ -29,7 +29,7 @@ impl Translator {
     }
 
     /// The modifiers winit reports held now.
-    pub(super) fn set_modifiers(&mut self, state: ModifiersState) {
+    pub(crate) fn set_modifiers(&mut self, state: ModifiersState) {
         self.modifiers = Modifiers {
             ctrl: state.control_key(),
             alt: state.alt_key(),
@@ -40,7 +40,7 @@ impl Translator {
 
     /// The key winit reports, with the text it types. An input method that took the key sends
     /// its composition as [`ime`] events instead, and winit then sends no key at all.
-    pub(super) fn key(&self, event: &KeyEvent) -> InputEvent {
+    pub(crate) fn key(&self, event: &KeyEvent) -> InputEvent {
         InputEvent::Key(KeyInput {
             key: key_of(event.physical_key),
             down: event.state == ElementState::Pressed,
@@ -52,7 +52,7 @@ impl Translator {
 
     /// The primary button going down at `at`: a second click within the system's
     /// double-click time counts on from the first.
-    pub(super) fn click(&mut self, at: Point, now: Instant) -> Click {
+    pub(crate) fn click(&mut self, at: Point, now: Instant) -> Click {
         let count = match self.last_click {
             Some((last, count)) if now.saturating_duration_since(last) <= self.double_click => {
                 count + 1
@@ -69,7 +69,7 @@ impl Translator {
 }
 
 /// The kit's event for an input method's: the composition, or the text it committed.
-pub(super) fn ime(ime: &Ime) -> Option<InputEvent> {
+pub(crate) fn ime(ime: &Ime) -> Option<InputEvent> {
     match ime {
         Ime::Preedit(text, cursor) => Some(InputEvent::Preedit {
             text: text.clone(),
@@ -77,6 +77,21 @@ pub(super) fn ime(ime: &Ime) -> Option<InputEvent> {
         }),
         Ime::Commit(text) => Some(InputEvent::Text(text.clone())),
         Ime::Enabled | Ime::Disabled => None,
+    }
+}
+
+/// How far the wheel moved, in logical px down and right: a line of body text per line step,
+/// pixels divided by the display's `scale`.
+pub(crate) fn wheel(delta: MouseScrollDelta, scale: f64, tokens: &Tokens) -> (f32, f32) {
+    match delta {
+        MouseScrollDelta::LineDelta(x, y) => {
+            let line = tokens.type_.body.md.size * tokens.type_.body.md.line_height;
+            (-x * line, -y * line)
+        }
+        MouseScrollDelta::PixelDelta(pixels) => {
+            let logical = pixels.to_logical::<f32>(scale);
+            (-logical.x, -logical.y)
+        }
     }
 }
 
