@@ -281,7 +281,7 @@ impl CornerApp {
                 self.log("system transparency or contrast changed");
                 self.apply();
             }
-            Signal::Front => {
+            Signal::Front | Signal::Space => {
                 let front = watch::frontmost();
                 if front != self.front_app {
                     if let Some((pid, name)) = &front {

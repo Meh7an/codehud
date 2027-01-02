@@ -4,6 +4,7 @@
 //! `game` makes a running app count as a game, since macOS has no game detector before M7.4.
 
 mod app;
+pub(crate) mod full_screen;
 mod glass;
 pub(crate) mod panel;
 pub(crate) mod plate;

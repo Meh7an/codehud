@@ -3,7 +3,7 @@ use std::time::Instant;
 use codehud_core::{
     Corner, Settings,
     corner::{self, Plate},
-    rest::{BadgeCounts, TickerQueue},
+    rest::{BadgeCounts, TickerLine, TickerQueue},
     shared::{Event, Session},
 };
 use codehud_kit::{Badge, EmptyCard, HudPlate, Id, Kit, Look, Ticker, accesskit::TreeUpdate};
@@ -80,6 +80,26 @@ impl RestHud {
     #[must_use]
     pub fn kit(&self) -> &Kit {
         &self.kit
+    }
+
+    /// The ticker's line on screen, coming, shown or folding.
+    #[must_use]
+    pub fn ticker_line(&self) -> Option<&TickerLine> {
+        self.kit
+            .control::<Ticker>(self.ticker)
+            .and_then(Ticker::line)
+    }
+
+    /// The badge's counts.
+    #[must_use]
+    pub fn counts(&self) -> BadgeCounts {
+        BadgeCounts::of(&self.sessions)
+    }
+
+    /// Whether the badge carries the offline mark.
+    #[must_use]
+    pub fn lost(&self) -> bool {
+        self.queue.lost()
     }
 
     /// Whether anything shows: nothing while the HUD is open over chats, whose ring takes the

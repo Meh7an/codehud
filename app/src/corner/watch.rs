@@ -5,7 +5,7 @@ use objc2::{
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSRunningApplication, NSWorkspace,
     NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
-    NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObject};
 
@@ -22,6 +22,8 @@ pub(crate) enum Signal {
     SystemLook,
     /// Another app came to the front.
     Front,
+    /// Another Space became active, such as an app's full-screen Space.
+    Space,
 }
 
 define_class!(
@@ -47,12 +49,17 @@ define_class!(
         fn app_activated(&self, _notification: &NSNotification) {
             self.send(Signal::Front);
         }
+
+        #[unsafe(method(spaceChanged:))]
+        fn space_changed(&self, _notification: &NSNotification) {
+            self.send(Signal::Space);
+        }
     }
 );
 
 impl Watcher {
-    /// Starts watching AppKit's display changes and NSWorkspace's accessibility and app
-    /// activation notifications, each given to `send` as a [`Signal`]. The watcher must live as
+    /// Starts watching AppKit's display changes and NSWorkspace's accessibility, app activation
+    /// and Space notifications, each given to `send` as a [`Signal`]. The watcher must live as
     /// long as the event loop.
     pub(crate) fn start(send: impl Fn(Signal) + 'static, mtm: MainThreadMarker) -> Retained<Self> {
         let send: Sink = Box::new(send);
@@ -81,6 +88,12 @@ impl Watcher {
                 &watcher,
                 sel!(appActivated:),
                 Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+            );
+            workspace.addObserver_selector_name_object(
+                &watcher,
+                sel!(spaceChanged:),
+                Some(NSWorkspaceActiveSpaceDidChangeNotification),
                 None,
             );
         }

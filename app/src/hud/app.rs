@@ -1,20 +1,24 @@
 use std::{
     collections::HashMap,
     sync::Arc,
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
+use accesskit_winit::{Adapter, WindowEvent as AccessEvent};
 use anyhow::{Context, Result};
 use codehud_core::{
-    Bindings, ConfigFile, Depth, DeviceId, GameKey, GameOutcome, GameService, GamesList,
-    InputConfig, InputEvent, InputModel, Intent, PadButton, RING_CAPACITY, Ring, RingItem,
-    Settings, Slot, StickPosition,
-    corner::{CornerWindow, GameFront, Look, Plate, Presence, Rect},
+    Bindings, ConfigFile, Depth, DeviceId, GameKey, GameOutcome, GameService, GameSettings,
+    GamesList, InputConfig, InputEvent, InputModel, Intent, PadButton, RING_CAPACITY, Ring,
+    RingItem, Settings, Slot, StickPosition,
+    corner::{Backing, CornerWindow, GameFront, Look, Plate, Presence, Size as CornerSize},
+    rest::{BadgeCounts, quiet_now},
+    theme,
     tray::{self, FrontGame, TrayAction, TrayStatus},
 };
-use codehud_render::FrameStatus;
+use codehud_kit::HudPlate;
+use codehud_render::{FrameStatus, Scene};
 use codehud_shared::{ConnectionStatus, Event, GamePolicy, Session, SessionId, SessionState};
-use codehud_ui::Section;
+use codehud_ui::{RestHud, Section};
 use objc2::{MainThreadMarker, rc::Retained};
 use winit::{
     application::ApplicationHandler,
@@ -34,13 +38,18 @@ use super::{
 };
 use crate::{
     corner::{
-        layout,
-        plate::{self, PlateView},
+        full_screen, layout,
+        plate::PlateView,
         watch::{self, Signal, Watcher},
         window::MacCornerWindow,
     },
     window_host::WindowHost,
 };
+
+/// How long after another app comes to the front, or another Space opens, full screen is
+/// checked again: a window leaving full screen still fills the display when the Space change
+/// is told.
+const FULL_SCREEN_SETTLE: Duration = Duration::from_secs(1);
 
 /// The files the app saves when the tray changes something.
 pub(crate) struct Files {
@@ -57,10 +66,21 @@ struct LastStick {
     at: Instant,
 }
 
+/// What the log last said about the HUD at rest, so it notes each change once.
+#[derive(Debug, Default, PartialEq)]
+struct RestSeen {
+    counts: BadgeCounts,
+    lost: bool,
+    line: Option<String>,
+}
+
 /// Everything made once the event loop runs.
 struct Open {
     corner: MacCornerWindow,
     plate: PlateView,
+    rest: RestHud,
+    access: Adapter,
+    plates: Vec<Plate>,
     tray: Tray,
     shortcut: Option<Shortcut>,
     service: GameService<MacGames>,
@@ -87,6 +107,10 @@ pub(crate) struct HudApp {
     sticks: HashMap<DeviceId, LastStick>,
     front: GameFront,
     front_app: Option<(u32, String)>,
+    full_screen: bool,
+    full_screen_recheck: Option<Instant>,
+    quiet: bool,
+    seen: RestSeen,
     look: Option<Look>,
     frames: u64,
     error: Option<anyhow::Error>,
@@ -124,6 +148,10 @@ impl HudApp {
             sticks: HashMap::new(),
             front: GameFront::new(),
             front_app: None,
+            full_screen: false,
+            full_screen_recheck: None,
+            quiet: false,
+            seen: RestSeen::default(),
             look: None,
             frames: 0,
             error: None,
@@ -158,13 +186,21 @@ impl HudApp {
         let look = Look::new(&self.settings, watch::system_look(false));
         let (placement, content) = layout(&self.settings, &look);
         let mut corner = MacCornerWindow::open(event_loop, placement, content)?;
-        let plate = PlateView::new(
+        let access =
+            Adapter::with_event_loop_proxy(event_loop, corner.window(), self.proxy.clone());
+        let mut plate = PlateView::new(
             corner.plate_view(),
             corner.window().inner_size(),
             look.theme,
             self.settings.general.design(),
         )?;
         self.log.line(plate.report());
+        let rest = RestHud::new(
+            hud_look(&self.settings, &look),
+            hud_plate(&self.settings, &look),
+            &self.settings,
+            plate.text(),
+        );
         corner.set_click_through(true);
         corner.set_presence(Presence::SteppedAside);
         let proxy = self.proxy.clone();
@@ -208,6 +244,9 @@ impl HudApp {
         self.open = Some(Open {
             corner,
             plate,
+            rest,
+            access,
+            plates: Vec::new(),
             tray,
             shortcut,
             service,
@@ -216,6 +255,7 @@ impl HudApp {
         });
         self.apply_look();
         self.pump_games();
+        self.check_full_screen(Instant::now());
         Ok(())
     }
 
@@ -240,23 +280,148 @@ impl HudApp {
         Some(shortcut)
     }
 
+    /// Reads the system's transparency, contrast and motion and the settings' look again, and
+    /// gives the HUD at rest its theme, design, motion and plates.
     fn apply_look(&mut self) {
+        let now = Instant::now();
         let Some(open) = &mut self.open else {
             return;
         };
         let look = Look::new(&self.settings, watch::system_look(open.corner.has_glass()));
-        let (placement, content) = layout(&self.settings, &look);
-        open.corner.set_layout(placement, content);
-        let plate = Plate {
-            rect: Rect::new(0.0, 0.0, content.width, content.height),
-            radius: look.plate.radius + look.plate.rim_width,
-        };
-        open.corner.set_backing(look.backing, &[plate]);
+        open.rest.set_look(
+            hud_look(&self.settings, &look),
+            hud_plate(&self.settings, &look),
+            open.plate.text(),
+            now,
+        );
+        open.plates.clear();
         self.look = Some(look);
+        self.rest_changed(now);
+    }
+
+    /// Follows a change of the HUD at rest: logs it, sizes the corner window to it, backs its
+    /// plates with glass, updates its AccessKit tree and draws it.
+    fn rest_changed(&mut self, now: Instant) {
+        self.note_rest();
+        let (Some(open), Some(look)) = (&mut self.open, &self.look) else {
+            return;
+        };
+        let (placement, _) = layout(&self.settings, look);
+        let size = open.rest.size();
+        open.corner.set_layout(
+            placement,
+            CornerSize {
+                width: f64::from(size.width),
+                height: f64::from(size.height),
+            },
+        );
+        let plates = open.rest.plates(now);
+        if plates != open.plates {
+            open.corner.set_backing(look.backing, &plates);
+            open.plates = plates;
+        }
+        let scale = open.corner.window().scale_factor();
+        open.access
+            .update_if_active(|| open.rest.accessibility(scale));
+        open.corner.request_redraw();
+        self.update_presence();
+    }
+
+    /// Logs what changed in the HUD at rest since the last note: the badge and the ticker.
+    fn note_rest(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let seen = RestSeen {
+            counts: open.rest.counts(),
+            lost: open.rest.lost(),
+            line: open.rest.ticker_line().map(|line| line.text.clone()),
+        };
+        if (seen.counts, seen.lost) != (self.seen.counts, self.seen.lost) {
+            let counts = seen.counts;
+            self.log.line(format_args!(
+                "badge: {} need you, {} running, {} done{}",
+                counts.needs,
+                counts.running,
+                counts.done,
+                if seen.lost { ", offline mark" } else { "" }
+            ));
+        }
+        if seen.line != self.seen.line {
+            match &seen.line {
+                Some(line) => self.log.line(format_args!("ticker: {line}")),
+                None => self.log.line("ticker folded"),
+            }
+        }
+        self.seen = seen;
+    }
+
+    /// Checks whether the app in front fills a display, then quiet mode.
+    fn check_full_screen(&mut self, now: Instant) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let full = self
+            .front_app
+            .as_ref()
+            .is_some_and(|(pid, _)| full_screen::is_full_screen(*pid, mtm));
+        if full != self.full_screen {
+            self.full_screen = full;
+            let name = self
+                .front_app
+                .as_ref()
+                .map_or("none", |(_, name)| name.as_str());
+            self.log
+                .line(format_args!("front app full screen: {full} ({name})"));
+        }
+        self.update_quiet(now);
+    }
+
+    /// Quiet mode as the settings, the game in front and full screen have it (D126).
+    fn update_quiet(&mut self, now: Instant) {
+        let game = self.front_game_settings();
+        let quiet = quiet_now(&self.settings, game.as_ref(), self.full_screen);
+        if quiet == self.quiet {
+            return;
+        }
+        self.quiet = quiet;
+        self.log.line(format_args!(
+            "quiet now {}",
+            if quiet { "on" } else { "off" }
+        ));
+        if let Some(open) = &mut self.open {
+            open.rest.set_quiet(quiet, open.plate.text(), now);
+        }
+        self.rest_changed(now);
+    }
+
+    /// The settings of the game in front, if it is one the games list knows.
+    fn front_game_settings(&self) -> Option<GameSettings> {
+        let (pid, _) = self.front_app.as_ref()?;
+        let watcher = self.open.as_ref()?.service.watcher();
+        let running = watcher
+            .running()
+            .into_iter()
+            .find(|game| game.pid == *pid)?;
+        watcher
+            .games()
+            .get(&GameKey::of(&running.identity))
+            .map(|entry| entry.settings.clone())
+    }
+
+    /// Serves an assistive technology's request to the corner window: the HUD at rest is read,
+    /// never acted on.
+    fn corner_access(&mut self, event: AccessEvent) {
+        if let (AccessEvent::InitialTreeRequested, Some(open)) = (event, &mut self.open) {
+            let scale = open.corner.window().scale_factor();
+            open.access
+                .update_if_active(|| open.rest.accessibility(scale));
+        }
     }
 
     fn update_presence(&mut self) {
-        let presence = if self.hud_open {
+        let showing = self.open.as_ref().is_some_and(|open| open.rest.showing());
+        let presence = if showing {
             self.front
                 .presence(self.front_app.as_ref().map(|(pid, _)| *pid))
         } else {
@@ -328,6 +493,10 @@ impl HudApp {
                 self.depth = Depth::Centered;
                 let ring = self.chat_ring();
                 self.model.open_ring(ring, now);
+                if let Some(open) = &mut self.open {
+                    open.rest.set_summoned(true, open.plate.text(), now);
+                }
+                self.rest_changed(now);
                 let names: Vec<String> = self.ring.iter().map(|id| self.label(id)).collect();
                 self.log.line(format_args!(
                     "HUD open; ring: {}",
@@ -337,7 +506,6 @@ impl HudApp {
                         names.join(", ")
                     }
                 ));
-                self.update_presence();
             }
             Intent::Tilt { tilt, depth } => {
                 if depth != self.depth {
@@ -379,7 +547,11 @@ impl HudApp {
         self.hud_open = false;
         self.ring.clear();
         self.log.line(format_args!("HUD closed ({why})"));
-        self.update_presence();
+        let now = Instant::now();
+        if let Some(open) = &mut self.open {
+            open.rest.set_summoned(false, open.plate.text(), now);
+        }
+        self.rest_changed(now);
     }
 
     /// The chats as the stand-in's ring: those that need you first, at most
@@ -414,6 +586,9 @@ impl HudApp {
     }
 
     fn engine_event(&mut self, event: Event, now: Instant) {
+        if let Some(open) = &mut self.open {
+            open.rest.event(&event, open.plate.text(), now);
+        }
         match event {
             Event::SessionChanged { session } => {
                 let before = self
@@ -456,6 +631,7 @@ impl HudApp {
             let ring = self.chat_ring();
             self.model.set_ring(ring, now);
         }
+        self.rest_changed(now);
     }
 
     fn pump_games(&mut self) {
@@ -479,6 +655,7 @@ impl HudApp {
         }
         self.update_presence();
         self.refresh_menu();
+        self.update_quiet(Instant::now());
     }
 
     fn front_game(&self) -> Option<FrontGame> {
@@ -526,6 +703,7 @@ impl HudApp {
                 self.log.line(format_args!("quiet mode {quiet}"));
                 self.refresh_menu();
                 self.windows.set_settings(&self.settings);
+                self.update_quiet(Instant::now());
             }
             TrayAction::ShowInside => self.toggle_inside(),
             TrayAction::Quit => {
@@ -582,11 +760,14 @@ impl HudApp {
             "settings changed: {:?}; {:?}",
             self.settings.general, self.settings.accessibility
         ));
+        let now = Instant::now();
+        if let Some(open) = &mut self.open {
+            open.rest
+                .set_settings(&self.settings, open.plate.text(), now);
+        }
         self.apply_look();
         self.refresh_menu();
-        if let Some(open) = &self.open {
-            open.corner.request_redraw();
-        }
+        self.update_quiet(now);
     }
 
     fn signal(&mut self, signal: Signal) {
@@ -595,18 +776,22 @@ impl HudApp {
                 if let Some(open) = &mut self.open {
                     open.corner.displays_changed();
                 }
+                self.check_full_screen(Instant::now());
             }
             Signal::SystemLook => {
                 self.apply_look();
                 self.windows.system_changed();
             }
-            Signal::Front => {
+            Signal::Front | Signal::Space => {
                 let front = watch::frontmost();
                 if front != self.front_app {
                     self.front_app = front;
                     self.update_presence();
                     self.refresh_menu();
                 }
+                let now = Instant::now();
+                self.check_full_screen(now);
+                self.full_screen_recheck = Some(now + FULL_SCREEN_SETTLE);
             }
         }
     }
@@ -622,9 +807,11 @@ impl HudApp {
         {
             return Ok(());
         }
+        let now = Instant::now();
         let design = self.settings.general.design();
-        let (placement, content) = layout(&self.settings, look);
-        let scene = plate::plate_scene(look, design, content);
+        let (placement, _) = layout(&self.settings, look);
+        let mut scene = Scene::new();
+        open.rest.paint(&mut scene, now);
         let backing_scale = open.corner.window().scale_factor();
         match open
             .plate
@@ -634,8 +821,28 @@ impl HudApp {
             FrameStatus::Outdated => open.corner.request_redraw(),
             _ => {}
         }
+        let plates = open.rest.plates(now);
+        if plates != open.plates {
+            open.corner.set_backing(look.backing, &plates);
+            open.plates = plates;
+        }
+        if open.rest.animating(now) {
+            open.corner.request_redraw();
+        }
         Ok(())
     }
+}
+
+/// The HUD's look: the corner's theme with the active design's tokens, and the Motion setting
+/// with the system's Reduce motion counted as at least Reduced (D117).
+fn hud_look(settings: &Settings, look: &Look) -> codehud_kit::Look {
+    let motion = watch::window_look(false).motion(settings.accessibility.motion());
+    codehud_kit::Look::new(theme::tokens(look.theme, settings.general.design()), motion)
+}
+
+/// The HUD's plates: the active design's recipe, glass where the system's glass backs them.
+fn hud_plate(settings: &Settings, look: &Look) -> HudPlate {
+    HudPlate::new(settings.general.design(), look.backing == Backing::Glass)
 }
 
 /// The controller backend's way into the event loop.
@@ -671,6 +878,16 @@ impl ApplicationHandler<UserEvent> for HudApp {
             let now = Instant::now();
             self.model.tick(now);
             self.take_intents(now);
+            if let Some(open) = &mut self.open
+                && open.rest.next_deadline().is_some_and(|due| due <= now)
+            {
+                open.rest.tick(open.plate.text(), now);
+                self.rest_changed(now);
+            }
+            if self.full_screen_recheck.is_some_and(|due| due <= now) {
+                self.full_screen_recheck = None;
+                self.check_full_screen(now);
+            }
         }
     }
 
@@ -700,7 +917,10 @@ impl ApplicationHandler<UserEvent> for HudApp {
             UserEvent::Signal(signal) => self.signal(signal),
             UserEvent::Games => self.pump_games(),
             UserEvent::Access(event) => {
-                if let Some(settings) = self.windows.access_event(event) {
+                let corner = self.open.as_ref().map(|open| open.corner.window().id());
+                if corner == Some(event.window_id) {
+                    self.corner_access(event.window_event);
+                } else if let Some(settings) = self.windows.access_event(event) {
                     self.settings_changed(settings);
                 }
             }
@@ -715,6 +935,9 @@ impl ApplicationHandler<UserEvent> for HudApp {
                 Err(error) => self.log.line(format_args!("window: {error:#}")),
             }
             return;
+        }
+        if let Some(open) = &mut self.open {
+            open.access.process_event(open.corner.window(), &event);
         }
         match event {
             WindowEvent::RedrawRequested => {
@@ -742,10 +965,19 @@ impl ApplicationHandler<UserEvent> for HudApp {
         if let Some(settings) = saved {
             self.settings_changed(settings);
         }
-        let next = [self.model.next_deadline(), windows]
-            .into_iter()
-            .flatten()
-            .min();
+        let rest = self
+            .open
+            .as_ref()
+            .and_then(|open| open.rest.next_deadline());
+        let next = [
+            self.model.next_deadline(),
+            windows,
+            rest,
+            self.full_screen_recheck,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
